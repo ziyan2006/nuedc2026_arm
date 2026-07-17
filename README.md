@@ -126,6 +126,41 @@ pwsh -NoProfile -File tools/check_firmware_compile.ps1
 
 主机测试覆盖协议帧、BCC、正逆运动学、命令解析、控制状态机、零位流程和反馈超时。ARM 对象编译检查不能替代完整链接和实机测试；`build_cubeide.ps1` 会执行完整固件链接并报告 Flash/RAM 占用。
 
+运行 Web 控制台单元测试和本地服务器冒烟测试：
+
+```powershell
+pwsh -NoProfile -File tools/run_web_tests.ps1
+pwsh -NoProfile -File tests/web/start-ui-smoke.ps1
+```
+
+## Web 串口控制台
+
+### 环境要求
+
+- Windows 10/11；
+- 桌面版 Google Chrome 或 Microsoft Edge；
+- CH340 已连接 STM32 的 USART1，当前设备通常为 `COM11`；
+- 串口未被 STM32CubeIDE、串口助手或其他程序占用。
+
+### 一键启动
+
+双击仓库根目录的 `start_ui.bat`。脚本会启动本地页面 `http://localhost:8765` 并打开默认浏览器。最小化的 `Arm UI Server` PowerShell 窗口是本地服务进程，关闭该窗口即可停止页面服务。
+
+进入页面后：
+
+1. 点击“连接串口”；
+2. 在浏览器弹窗中选择 CH340 对应端口；
+3. 确认页面收到 `STATUS`，再点击“使能”；
+4. 在工作区点击目标点，检查目标坐标和预计关节姿态；
+5. 点击“确认前往”后才会发送 `GOTO X Y`；
+6. 测试结束点击“失能”。
+
+页面会以 STM32 返回的 `J1/J2/X/Y` 绘制实际姿态。红色虚线只表示待确认目标，不代表电机已经到达。连接中断、状态过期、控制器运动中或 `FAULT != 0` 时，页面会禁止发送新的目标。
+
+“零位标定”会把当前伸直姿态定义为机械零位，不是自动回到零位。只有确认机械臂已人工摆正、静止且周围安全时，才依次执行“准备标定”和“确认标定”。
+
+网页中的 STOP 是软件急停，不能替代电机电源侧的物理断电装置。首次测试必须保持空载，并确保能够立即切断电机电源。
+
 ## 首次操作
 
 1. 运行 `tools/build_cubeide.ps1` 编译固件，再运行 `tools/flash_stlink.ps1` 通过 SWD 烧录；也可以使用 Keil 工程。
