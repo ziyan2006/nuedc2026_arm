@@ -27,23 +27,44 @@ static arm_controller_t controller;
 static bool awaiting_zero_result;
 
 static f32c_motor_context_t shoulder_motor = {
-    BSP_MOTOR_SHOULDER, 1u, ARM_SHOULDER_DIRECTION, ARM_SHOULDER_ZERO_OFFSET_DEG
+    BSP_MOTOR_SHOULDER, ARM_SHOULDER_MOTOR_ID,
+    ARM_SHOULDER_DIRECTION, ARM_SHOULDER_ZERO_OFFSET_DEG
 };
 static f32c_motor_context_t elbow_motor = {
-    BSP_MOTOR_ELBOW, 2u, ARM_ELBOW_DIRECTION, ARM_ELBOW_ZERO_OFFSET_DEG
+    BSP_MOTOR_ELBOW, ARM_ELBOW_MOTOR_ID,
+    ARM_ELBOW_DIRECTION, ARM_ELBOW_ZERO_OFFSET_DEG
 };
+
+static void wait_ms(uint32_t duration_ms)
+{
+    const uint32_t start_ms = bsp_time_now_ms();
+
+    while ((uint32_t)(bsp_time_now_ms() - start_ms) < duration_ms) {
+    }
+}
 
 static bool send_frame(f32c_motor_context_t *motor, const uint8_t *frame, size_t length)
 {
     return length > 0u && bsp_motor_send(motor->bus, frame, length);
 }
 
+static bool send_frame_delayed(f32c_motor_context_t *motor, const uint8_t *frame,
+                               size_t length, uint32_t delay_ms)
+{
+    if (!send_frame(motor, frame, length)) {
+        return false;
+    }
+    wait_ms(delay_ms);
+    return true;
+}
+
 static bool motor_enable(void *context)
 {
     uint8_t frame[8];
     f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    return send_frame(motor, frame,
-                      f32c_build_enable(motor->motor_id, frame, sizeof(frame)));
+    return send_frame_delayed(motor, frame,
+                              f32c_build_enable(motor->motor_id, frame, sizeof(frame)),
+                              ARM_F32C_SHORT_DELAY_MS);
 }
 
 static bool motor_disable(void *context)
@@ -58,16 +79,18 @@ static bool motor_set_position_mode(void *context)
 {
     uint8_t frame[8];
     f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    return send_frame(motor, frame,
-                      f32c_build_mode(motor->motor_id, 1u, frame, sizeof(frame)));
+    return send_frame_delayed(motor, frame,
+                              f32c_build_mode(motor->motor_id, 1u, frame, sizeof(frame)),
+                              ARM_F32C_SHORT_DELAY_MS);
 }
 
 static bool motor_set_speed(void *context, int16_t rpm)
 {
     uint8_t frame[8];
     f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    return send_frame(motor, frame,
-                      f32c_build_speed(motor->motor_id, rpm, frame, sizeof(frame)));
+    return send_frame_delayed(motor, frame,
+                              f32c_build_speed(motor->motor_id, rpm, frame, sizeof(frame)),
+                              ARM_F32C_COMMAND_DELAY_MS);
 }
 
 static bool motor_set_position(void *context, int32_t joint_angle_tenths)
@@ -78,9 +101,10 @@ static bool motor_set_position(void *context, int32_t joint_angle_tenths)
     const float motor_angle_deg = motor->direction * joint_angle_deg +
                                   motor->zero_offset_deg;
     const int32_t motor_angle_tenths = (int32_t)lroundf(motor_angle_deg * 10.0f);
-    return send_frame(motor, frame,
-                      f32c_build_position(motor->motor_id, motor_angle_tenths,
-                                          frame, sizeof(frame)));
+    return send_frame_delayed(motor, frame,
+                              f32c_build_position(motor->motor_id, motor_angle_tenths,
+                                                  frame, sizeof(frame)),
+                              ARM_F32C_COMMAND_DELAY_MS);
 }
 
 static bool motor_request_angle(void *context)
@@ -97,16 +121,18 @@ static bool motor_set_zero(void *context)
 {
     uint8_t frame[8];
     f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    return send_frame(motor, frame,
-                      f32c_build_set_zero(motor->motor_id, frame, sizeof(frame)));
+    return send_frame_delayed(motor, frame,
+                              f32c_build_set_zero(motor->motor_id, frame, sizeof(frame)),
+                              ARM_F32C_SHORT_DELAY_MS);
 }
 
 static bool motor_clear_turns(void *context)
 {
     uint8_t frame[8];
     f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    return send_frame(motor, frame,
-                      f32c_build_clear_turns(motor->motor_id, frame, sizeof(frame)));
+    return send_frame_delayed(motor, frame,
+                              f32c_build_clear_turns(motor->motor_id, frame, sizeof(frame)),
+                              ARM_F32C_SHORT_DELAY_MS);
 }
 
 static arm_motor_port_t make_motor_port(f32c_motor_context_t *motor)
