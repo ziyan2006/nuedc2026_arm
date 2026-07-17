@@ -50,6 +50,7 @@ test('styles preserve three columns and visible emergency stop', async () => {
   assert.match(css, /\.danger\s*\{/);
   assert.match(css, /position:\s*sticky/);
   assert.match(css, /\.log-error\s*\{/);
+  assert.match(css, /\[hidden\]\s*\{[^}]*display:\s*none/s);
 });
 
 test('application source includes all safety commands and lifecycle hooks', async () => {

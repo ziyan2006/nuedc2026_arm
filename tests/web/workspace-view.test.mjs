@@ -70,7 +70,13 @@ test('workspace view renders actual and preview poses independently', () => {
   try {
     const svg = new FakeElement('svg');
     const view = new WorkspaceView(svg);
+    assert.equal(view.actualA.getAttribute('hidden'), '');
+    assert.equal(view.elbow.getAttribute('hidden'), '');
+    assert.equal(view.end.getAttribute('hidden'), '');
     view.renderActual(0, 0);
+    assert.equal(view.actualA.getAttribute('hidden'), null);
+    assert.equal(view.elbow.getAttribute('hidden'), null);
+    assert.equal(view.end.getAttribute('hidden'), null);
     assert.equal(view.end.getAttribute('cx'), String(worldToScreen({ x: 303.88, y: 0 }, view.viewport).x));
     assert.equal(view.previewA.getAttribute('hidden'), '');
 

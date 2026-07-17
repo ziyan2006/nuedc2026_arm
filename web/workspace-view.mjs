@@ -112,7 +112,14 @@ export class WorkspaceView {
       stroke: '#c73535',
       'stroke-width': 3,
     });
+    this.hideActual();
     this.clearPreview();
+  }
+
+  hideActual() {
+    for (const node of [this.actualA, this.actualB, this.elbow, this.end]) {
+      node.setAttribute('hidden', '');
+    }
   }
 
   resize() {
@@ -209,6 +216,9 @@ export class WorkspaceView {
     this.elbow.setAttribute('cy', elbow.y);
     this.end.setAttribute('cx', end.x);
     this.end.setAttribute('cy', end.y);
+    for (const node of [this.actualA, this.actualB, this.elbow, this.end]) {
+      node.removeAttribute('hidden');
+    }
   }
 
   renderPreview(target, joints) {
