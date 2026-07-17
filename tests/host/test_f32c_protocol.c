@@ -1,0 +1,48 @@
+#include <stdint.h>
+#include <string.h>
+
+#include "f32c_protocol.h"
+#include "test_common.h"
+
+static int assert_bytes(const uint8_t *expected, const uint8_t *actual, size_t length)
+{
+    ASSERT_TRUE(memcmp(expected, actual, length) == 0);
+    return 0;
+}
+
+int main(void)
+{
+    uint8_t frame[16] = {0};
+    const uint8_t enable_expected[] = {0x7A, 0x01, 0x06, 0x7D, 0x7B};
+    const uint8_t mode_expected[] = {0x7A, 0x01, 0x00, 0x00, 0x01, 0x7A, 0x7B};
+    const uint8_t speed_expected[] = {0x7A, 0x02, 0x01, 0x00, 0x05, 0x7C, 0x7B};
+    const uint8_t feedback_expected[] = {0x7A, 0x01, 0x0E, 0x01, 0x74, 0x7B};
+    const uint8_t position_expected[] = {
+        0x7A, 0x02, 0x02, 0xFF, 0xFF, 0xFC, 0x18, 0x9E, 0x7B
+    };
+    uint8_t response[] = {0x7A, 0x02, 0x01, 0x00, 0x00, 0x04, 0xD2, 0xAF, 0x7B};
+    f32c_feedback_t feedback;
+
+    ASSERT_EQ_INT(5, f32c_build_enable(1, frame, sizeof(frame)));
+    ASSERT_EQ_INT(0, assert_bytes(enable_expected, frame, sizeof(enable_expected)));
+    ASSERT_EQ_INT(7, f32c_build_mode(1, 1, frame, sizeof(frame)));
+    ASSERT_EQ_INT(0, assert_bytes(mode_expected, frame, sizeof(mode_expected)));
+    ASSERT_EQ_INT(7, f32c_build_speed(2, 5, frame, sizeof(frame)));
+    ASSERT_EQ_INT(0, assert_bytes(speed_expected, frame, sizeof(speed_expected)));
+    ASSERT_EQ_INT(6, f32c_build_feedback_request(
+        1, F32C_FEEDBACK_TOTAL_ANGLE, frame, sizeof(frame)));
+    ASSERT_EQ_INT(0, assert_bytes(feedback_expected, frame, sizeof(feedback_expected)));
+    ASSERT_EQ_INT(9, f32c_build_position(2, -1000, frame, sizeof(frame)));
+    ASSERT_EQ_INT(0, assert_bytes(position_expected, frame, sizeof(position_expected)));
+
+    ASSERT_TRUE(f32c_parse_feedback(response, sizeof(response), &feedback));
+    ASSERT_EQ_INT(2, feedback.motor_id);
+    ASSERT_EQ_INT(F32C_FEEDBACK_TOTAL_ANGLE, feedback.type);
+    ASSERT_EQ_INT(1234, feedback.value);
+
+    response[7] ^= 0x01;
+    ASSERT_TRUE(!f32c_parse_feedback(response, sizeof(response), &feedback));
+    ASSERT_EQ_INT(0, f32c_build_enable(1, frame, 4));
+    ASSERT_TRUE(!f32c_parse_feedback(NULL, 0, &feedback));
+    return 0;
+}

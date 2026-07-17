@@ -1,0 +1,41 @@
+#include <math.h>
+
+#include "arm_config.h"
+#include "arm_kinematics.h"
+#include "test_common.h"
+
+int main(void)
+{
+    arm_point_t point;
+    arm_ik_solution_t solution;
+
+    arm_forward(0.0f, 0.0f, &point);
+    ASSERT_NEAR(303.88f, point.x_mm, 0.02f);
+    ASSERT_NEAR(0.0f, point.y_mm, 0.02f);
+
+    ASSERT_EQ_INT(ARM_IK_OK,
+                  arm_inverse(151.94f, 151.94f, 0.0f, 0.0f, &solution));
+    ASSERT_TRUE(solution.shoulder_deg >= ARM_SHOULDER_MIN_DEG);
+    ASSERT_TRUE(solution.shoulder_deg <= ARM_SHOULDER_MAX_DEG);
+    ASSERT_TRUE(solution.elbow_deg >= ARM_ELBOW_MIN_DEG);
+    ASSERT_TRUE(solution.elbow_deg <= ARM_ELBOW_MAX_DEG);
+
+    arm_forward(solution.shoulder_deg, solution.elbow_deg, &point);
+    ASSERT_NEAR(151.94f, point.x_mm, 0.05f);
+    ASSERT_NEAR(151.94f, point.y_mm, 0.05f);
+
+    ASSERT_EQ_INT(ARM_IK_UNREACHABLE,
+                  arm_inverse(304.0f, 0.0f, 0.0f, 0.0f, &solution));
+    ASSERT_EQ_INT(ARM_IK_JOINT_LIMIT,
+                  arm_inverse(-303.0f, 0.0f, 0.0f, 0.0f, &solution));
+    ASSERT_EQ_INT(ARM_IK_OK,
+                  arm_inverse(303.88f, 0.0f, 0.0f, 0.0f, &solution));
+    ASSERT_NEAR(0.0f, solution.shoulder_deg, 0.05f);
+    ASSERT_NEAR(0.0f, solution.elbow_deg, 0.05f);
+
+    ASSERT_EQ_INT(ARM_IK_INVALID_ARGUMENT,
+                  arm_inverse(NAN, 0.0f, 0.0f, 0.0f, &solution));
+    ASSERT_EQ_INT(ARM_IK_INVALID_ARGUMENT,
+                  arm_inverse(10.0f, 10.0f, 0.0f, 0.0f, NULL));
+    return 0;
+}

@@ -1,0 +1,38 @@
+Objects/
+Listings/
+build/
+*.axf
+*.elf
+*.hex
+*.bin
+*.map
+*.lst
+*.o
+*.d
+*.dep
+*.crf
+*.htm
+*.build_log.htm
+
+# IDE and local files
+.vscode/
+.idea/
+*.uvguix.*
+*.uvoptx
+!firmware/MDK-ARM/ArmController.uvoptx
+*.bak
+*.tmp
+*.user
+
+# Python test cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Superpowers visual brainstorming artifacts
+.superpowers/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini

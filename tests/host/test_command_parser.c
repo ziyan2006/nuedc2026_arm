@@ -1,0 +1,43 @@
+#include <string.h>
+
+#include "command_parser.h"
+#include "test_common.h"
+
+int main(void)
+{
+    arm_command_t command;
+    char oversized[120];
+
+    ASSERT_TRUE(command_parse("GOTO 200 80", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_GOTO, command.type);
+    ASSERT_NEAR(200.0f, command.x_mm, 0.001f);
+    ASSERT_NEAR(80.0f, command.y_mm, 0.001f);
+
+    ASSERT_TRUE(command_parse("  status  ", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_STATUS, command.type);
+    ASSERT_TRUE(command_parse("ZERO PREPARE", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_ZERO_PREPARE, command.type);
+    ASSERT_TRUE(command_parse("zero   confirm", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_ZERO_CONFIRM, command.type);
+    ASSERT_TRUE(command_parse("enable", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_ENABLE, command.type);
+    ASSERT_TRUE(command_parse("DISABLE", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_DISABLE, command.type);
+    ASSERT_TRUE(command_parse("STOP", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_STOP, command.type);
+    ASSERT_TRUE(command_parse("HELP", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_HELP, command.type);
+
+    ASSERT_TRUE(!command_parse("GOTO 10", &command));
+    ASSERT_TRUE(!command_parse("GOTO nan 20", &command));
+    ASSERT_TRUE(!command_parse("GOTO 10 20 EXTRA", &command));
+    ASSERT_TRUE(!command_parse("UNKNOWN", &command));
+    ASSERT_TRUE(!command_parse("", &command));
+    ASSERT_TRUE(!command_parse(NULL, &command));
+    ASSERT_TRUE(!command_parse("STATUS", NULL));
+
+    memset(oversized, 'A', sizeof(oversized));
+    oversized[sizeof(oversized) - 1u] = '\0';
+    ASSERT_TRUE(!command_parse(oversized, &command));
+    return 0;
+}

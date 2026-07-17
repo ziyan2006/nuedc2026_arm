@@ -1,0 +1,92 @@
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$vsDevCmd = 'C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\VsDevCmd.bat'
+$buildDir = Join-Path $repoRoot 'build\host'
+
+$targets = @(
+    @{
+        Name = 'f32c_protocol'
+        Sources = @(
+            'tests\host\test_f32c_protocol.c'
+            'firmware\App\Src\f32c_protocol.c'
+        )
+    }
+    @{
+        Name = 'arm_kinematics'
+        Sources = @(
+            'tests\host\test_arm_kinematics.c'
+            'firmware\App\Src\arm_kinematics.c'
+        )
+    }
+    @{
+        Name = 'command_parser'
+        Sources = @(
+            'tests\host\test_command_parser.c'
+            'firmware\App\Src\command_parser.c'
+        )
+    }
+    @{
+        Name = 'arm_controller'
+        Sources = @(
+            'tests\host\test_arm_controller.c'
+            'firmware\App\Src\arm_controller.c'
+            'firmware\App\Src\arm_kinematics.c'
+        )
+    }
+)
+
+if (-not (Test-Path -LiteralPath $vsDevCmd -PathType Leaf)) {
+    throw "Visual Studio developer command file not found: $vsDevCmd"
+}
+
+New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+
+$environmentLines = & cmd.exe /d /s /c "`"$vsDevCmd`" -no_logo && set"
+if ($LASTEXITCODE -ne 0) {
+    throw "VsDevCmd.bat failed with exit code $LASTEXITCODE"
+}
+
+foreach ($line in $environmentLines) {
+    if ($line -match '^([^=]+)=(.*)$') {
+        Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
+    }
+}
+
+foreach ($target in $targets) {
+    $targetBuildDir = Join-Path $buildDir $target.Name
+    New-Item -ItemType Directory -Path $targetBuildDir -Force | Out-Null
+
+    $sourcePaths = foreach ($source in $target.Sources) {
+        $sourcePath = Join-Path $repoRoot $source
+        if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+            throw "Missing source for $($target.Name): $source"
+        }
+        $sourcePath
+    }
+
+    $exePath = Join-Path $targetBuildDir "$($target.Name).exe"
+    $compileArgs = @(
+        '/nologo'
+        '/W4'
+        '/WX'
+        '/std:c11'
+        "/I$(Join-Path $repoRoot 'firmware\App\Inc')"
+        "/I$(Join-Path $repoRoot 'tests\host')"
+        "/Fo$targetBuildDir\"
+        "/Fe:$exePath"
+    ) + $sourcePaths
+
+    & cl.exe @compileArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "Compilation failed for $($target.Name) with exit code $LASTEXITCODE"
+    }
+
+    & $exePath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Host test failed for $($target.Name) with exit code $LASTEXITCODE"
+    }
+}
