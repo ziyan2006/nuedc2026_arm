@@ -2,7 +2,7 @@
 
 本项目使用 `STM32F103C8T6` 控制两台 WHEELTEC F32C 无刷电机，构建二关节平面机械臂。第一阶段目标是通过电脑串口输入末端坐标 `(X, Y)`，由 STM32 完成逆运动学计算、安全检查和双关节位置控制。
 
-当前仓库已完成首版离线实现，包括 F32C 协议、二维运动学、命令解析、控制状态机、三路串口 BSP 和 Keil 工程。实机操作前请先阅读启动检查单：
+当前仓库已完成首版离线实现，包括 F32C 协议、二维运动学、命令解析、控制状态机、三路串口 BSP、Keil 工程和 STM32CubeIDE 官方 GNU 工具链构建配置。实机操作前请先阅读启动检查单：
 
 - `docs/superpowers/specs/2026-07-17-f103-2d-arm-design.md`
 - `docs/bringup-checklist.md`
@@ -96,6 +96,20 @@ firmware/MDK-ARM/ArmController.uvprojx
 python tools/generate_keil_project.py
 ```
 
+使用 STM32CubeIDE 1.17 自带 GCC 完整编译、链接并生成 `ELF/HEX/BIN`：
+
+```powershell
+pwsh -NoProfile -File tools/build_cubeide.ps1 -Configuration Release
+```
+
+默认输出目录为 `build/cubeide/Release/`。GNU 启动文件和 64 KB Flash、20 KB RAM 链接脚本位于 `firmware/STM32CubeIDE/`。
+
+通过 CubeIDE 自带 STM32 Programmer 和 ST-Link 烧录：
+
+```powershell
+pwsh -NoProfile -File tools/flash_stlink.ps1
+```
+
 运行全部主机单元测试：
 
 ```powershell
@@ -108,11 +122,11 @@ pwsh -NoProfile -File tools/run_host_tests.ps1
 pwsh -NoProfile -File tools/check_firmware_compile.ps1
 ```
 
-主机测试覆盖协议帧、BCC、正逆运动学、命令解析、控制状态机、零位流程和反馈超时。ARM 编译检查不能替代 Keil 链接和实机测试。
+主机测试覆盖协议帧、BCC、正逆运动学、命令解析、控制状态机、零位流程和反馈超时。ARM 对象编译检查不能替代完整链接和实机测试；`build_cubeide.ps1` 会执行完整固件链接并报告 Flash/RAM 占用。
 
 ## 首次操作
 
-1. 在 Keil 中打开 `firmware/MDK-ARM/ArmController.uvprojx`，编译并烧录。
+1. 运行 `tools/build_cubeide.ps1` 编译固件，再运行 `tools/flash_stlink.ps1` 通过 SWD 烧录；也可以使用 Keil 工程。
 2. 电脑串口连接 USART1，设置为 `115200 8N1`。
 3. 上电后确认收到 `ARM READY DISABLED`。
 4. 发送 `ENABLE`，等待 `OK ENABLED`。
