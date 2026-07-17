@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  LineDecoder,
+  parseFirmwareLine,
+} from '../../web/serial-protocol.mjs';
+
+test('decoder handles split and joined CR LF', () => {
+  const decoder = new LineDecoder();
+  assert.deepEqual(decoder.push('STATUS REA'), []);
+  assert.deepEqual(
+    decoder.push('DY\r\nOK REACHED\nERR BUSY\r'),
+    ['STATUS READY', 'OK REACHED', 'ERR BUSY'],
+  );
+  assert.deepEqual(decoder.push('\n'), []);
+});
+
+test('status parser accepts arbitrary field order', () => {
+  assert.deepEqual(
+    parseFirmwareLine('STATUS READY J2=12.1 X=302.0 FAULT=0 Y=10.3 J1=-4.1'),
+    {
+      kind: 'status',
+      state: 'READY',
+      j2: 12.1,
+      x: 302,
+      fault: 0,
+      y: 10.3,
+      j1: -4.1,
+    },
+  );
+});
+
+test('invalid numeric fields are ignored without discarding valid fields', () => {
+  assert.deepEqual(
+    parseFirmwareLine('STATUS READY X=bad Y=10.3 J1=-4.1 FAULT=0'),
+    { kind: 'status', state: 'READY', y: 10.3, j1: -4.1, fault: 0 },
+  );
+});
+
+test('moving reached error and unknown stay distinct', () => {
+  assert.equal(
+    parseFirmwareLine('OK MOVING X=200 Y=80 J1=-18.4 J2=92.3').kind,
+    'moving',
+  );
+  assert.deepEqual(parseFirmwareLine('OK REACHED'), { kind: 'reached' });
+  assert.deepEqual(
+    parseFirmwareLine('ERR JOINT_LIMIT'),
+    { kind: 'error', code: 'JOINT_LIMIT' },
+  );
+  assert.deepEqual(
+    parseFirmwareLine('boot text'),
+    { kind: 'unknown', raw: 'boot text' },
+  );
+});
