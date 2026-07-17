@@ -48,6 +48,22 @@ test('fresh READY status permits a valid target and zero preparation', () => {
   assert.equal(permissions.zeroConfirm, false);
 });
 
+test('READY without joint telemetry cannot select or confirm a target', () => {
+  const state = {
+    ...createControlState(),
+    connected: true,
+    controllerState: 'READY',
+    fault: 0,
+    lastStatusAt: 1000,
+    pendingTarget: { x: 200, y: 80 },
+    targetValid: true,
+  };
+  const permissions = derivePermissions(state, 1200);
+  assert.equal(permissions.selectTarget, false);
+  assert.equal(permissions.confirmTarget, false);
+  assert.equal(permissions.zeroPrepare, true);
+});
+
 test('zero confirmation expires at the configured deadline', () => {
   const state = {
     ...createControlState(),

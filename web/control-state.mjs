@@ -72,6 +72,10 @@ export function derivePermissions(state, now = Date.now()) {
   const fresh = isStatusFresh(state, now);
   const safe = fresh && state.fault === 0;
   const ready = safe && state.controllerState === 'READY';
+  const jointTelemetryReady = (
+    Number.isFinite(state.j1)
+    && Number.isFinite(state.j2)
+  );
 
   return {
     connect: false,
@@ -80,9 +84,10 @@ export function derivePermissions(state, now = Date.now()) {
     disable: true,
     stop: true,
     status: true,
-    selectTarget: ready,
+    selectTarget: ready && jointTelemetryReady,
     confirmTarget: (
       ready
+      && jointTelemetryReady
       && state.targetValid
       && state.pendingTarget !== null
     ),
