@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>二自由度机械臂控制台</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">STM32F103 · F32C</p>
+      <h1>二自由度机械臂控制台</h1>
+    </div>
+    <span id="connectionBadge" class="connection-badge">未连接</span>
+  </header>
+
+  <main class="console-grid">
+    <aside class="panel control-panel">
+      <section>
+        <div class="section-heading">
+          <h2>串口连接</h2>
+          <span>115200 8N1</span>
+        </div>
+        <button id="connectButton" class="primary">连接串口</button>
+        <button id="disconnectButton" disabled>断开连接</button>
+      </section>
+
+      <section>
+        <div class="section-heading"><h2>快捷控制</h2></div>
+        <button id="enableButton" class="success" disabled>使能 ENABLE</button>
+        <button id="disableButton" disabled>失能 DISABLE</button>
+        <button id="stopButton" class="danger" disabled>急停 STOP</button>
+        <button id="statusButton" disabled>刷新 STATUS</button>
+      </section>
+
+      <section class="zero-section">
+        <div class="section-heading"><h2>零位标定</h2></div>
+        <p class="warning-copy">把当前伸直姿态定义为机械零位，不会自动运动。操作前请人工摆正并确认周围安全。</p>
+        <button id="zeroPrepareButton" disabled>准备标定</button>
+        <button id="zeroConfirmButton" class="warning" disabled>确认标定</button>
+        <span id="zeroCountdown" class="countdown" aria-live="polite"></span>
+      </section>
+    </aside>
+
+    <section class="panel workspace-panel">
+      <div class="workspace-heading">
+        <div>
+          <p class="eyebrow dark">点击选点 · 单位 mm</p>
+          <h2>二维工作空间</h2>
+        </div>
+        <span id="targetReason" class="target-reason" role="status"></span>
+      </div>
+      <svg id="workspace" viewBox="0 0 760 640" role="img" aria-label="机械臂二维工作空间"></svg>
+      <div class="target-controls">
+        <div class="target-readout">
+          <output id="targetCoordinates">未选择目标</output>
+          <output id="targetJoints">预计角度 --</output>
+        </div>
+        <div class="target-actions">
+          <button id="cancelTargetButton" disabled>取消目标</button>
+          <button id="confirmTargetButton" class="primary" disabled>确认前往</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel status-panel">
+      <section>
+        <div class="section-heading"><h2>实时状态</h2></div>
+        <div class="controller-summary">
+          <strong id="controllerState">UNKNOWN</strong>
+          <span id="faultValue">FAULT --</span>
+        </div>
+        <div class="metric-grid">
+          <output id="j1Value"><small>肩角 J1</small><strong>--°</strong></output>
+          <output id="j2Value"><small>肘角 J2</small><strong>--°</strong></output>
+          <output id="xValue"><small>末端 X</small><strong>-- mm</strong></output>
+          <output id="yValue"><small>末端 Y</small><strong>-- mm</strong></output>
+        </div>
+        <output id="elbowValue" class="elbow-readout">肘部坐标 --</output>
+        <div id="telemetryWarning" class="telemetry-warning" role="status"></div>
+      </section>
+
+      <section>
+        <div class="section-heading"><h2>手动命令</h2></div>
+        <form id="commandForm" class="command-form">
+          <input id="commandInput" autocomplete="off" spellcheck="false" placeholder="例如 STATUS" disabled>
+          <button id="commandSendButton" type="submit" disabled>发送</button>
+        </form>
+      </section>
+
+      <section class="log-section">
+        <div class="section-heading">
+          <h2>串口日志</h2>
+          <button id="clearLogButton" class="compact">清空</button>
+        </div>
+        <div id="serialLog" class="serial-log" aria-live="polite"></div>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="safety-footer">软件 STOP 不能替代物理断电。首次测试请保持空载，并确保可以立即切断电机电源。</footer>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

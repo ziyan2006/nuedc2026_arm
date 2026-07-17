@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const requiredIds = [
+  'connectionBadge',
+  'connectButton',
+  'disconnectButton',
+  'enableButton',
+  'disableButton',
+  'stopButton',
+  'statusButton',
+  'zeroPrepareButton',
+  'zeroConfirmButton',
+  'zeroCountdown',
+  'workspace',
+  'targetReason',
+  'targetCoordinates',
+  'targetJoints',
+  'cancelTargetButton',
+  'confirmTargetButton',
+  'controllerState',
+  'faultValue',
+  'j1Value',
+  'j2Value',
+  'xValue',
+  'yValue',
+  'elbowValue',
+  'telemetryWarning',
+  'commandForm',
+  'commandInput',
+  'clearLogButton',
+  'serialLog',
+];
+
+test('page contains every application binding and safety wording', async () => {
+  const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
+  for (const id of requiredIds) {
+    assert.match(html, new RegExp(`id=["']${id}["']`), `missing #${id}`);
+  }
+  assert.match(html, /零位标定/);
+  assert.match(html, /不会自动运动/);
+  assert.match(html, /type="module" src="\.\/app\.mjs"/);
+});
+
+test('styles preserve three columns and visible emergency stop', async () => {
+  const css = await readFile(new URL('../../web/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.console-grid\s*\{/);
+  assert.match(css, /grid-template-columns/);
+  assert.match(css, /\.danger\s*\{/);
+  assert.match(css, /position:\s*sticky/);
+  assert.match(css, /\.log-error\s*\{/);
+});
+
+test('application source includes all safety commands and lifecycle hooks', async () => {
+  const source = await readFile(new URL('../../web/app.mjs', import.meta.url), 'utf8');
+  for (const marker of [
+    'ENABLE', 'DISABLE', 'STOP', 'STATUS', 'ZERO PREPARE', 'ZERO CONFIRM',
+    'visibilitychange', 'beforeunload', 'navigator.serial.getPorts',
+  ]) {
+    assert.ok(source.includes(marker), `missing app marker: ${marker}`);
+  }
+});
