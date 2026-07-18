@@ -12,7 +12,12 @@ export function createControlState() {
     lastStatusAt: 0,
     pendingTarget: null,
     targetValid: false,
+    motionWarning: null,
     zeroConfirmUntil: 0,
+    pid: {
+      SHOULDER: null,
+      ELBOW: null,
+    },
   };
 }
 
@@ -31,7 +36,7 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
   }
 
   if (event.kind === 'moving') {
-    return { ...state, controllerState: 'MOVING' };
+    return { ...state, controllerState: 'MOVING', motionWarning: null };
   }
 
   if (event.kind === 'reached') {
@@ -39,6 +44,31 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
       ...state,
       pendingTarget: null,
       targetValid: false,
+      motionWarning: null,
+    };
+  }
+
+  if (event.kind === 'settled-with-error') {
+    return {
+      ...state,
+      pendingTarget: null,
+      targetValid: false,
+      motionWarning: 'SETTLED_WITH_ERROR',
+    };
+  }
+
+  if (event.kind === 'pid') {
+    return {
+      ...state,
+      pid: {
+        ...state.pid,
+        [event.joint]: {
+          speedKp: event.speedKp,
+          speedKi: event.speedKi,
+          positionKp: event.positionKp,
+          positionKi: event.positionKi,
+        },
+      },
     };
   }
 
@@ -65,6 +95,7 @@ export function derivePermissions(state, now = Date.now()) {
       confirmTarget: false,
       zeroPrepare: false,
       zeroConfirm: false,
+      pidTune: false,
       manualCommand: false,
     };
   }
@@ -72,6 +103,8 @@ export function derivePermissions(state, now = Date.now()) {
   const fresh = isStatusFresh(state, now);
   const safe = fresh && state.fault === 0;
   const ready = safe && state.controllerState === 'READY';
+  const disabled = safe && state.controllerState === 'DISABLED';
+  const zeroPending = safe && state.controllerState === 'ZERO_PENDING';
   const jointTelemetryReady = (
     Number.isFinite(state.j1)
     && Number.isFinite(state.j2)
@@ -91,8 +124,9 @@ export function derivePermissions(state, now = Date.now()) {
       && state.targetValid
       && state.pendingTarget !== null
     ),
-    zeroPrepare: ready,
-    zeroConfirm: ready && now <= state.zeroConfirmUntil,
+    zeroPrepare: disabled,
+    zeroConfirm: zeroPending && now <= state.zeroConfirmUntil,
+    pidTune: disabled,
     manualCommand: true,
   };
 }

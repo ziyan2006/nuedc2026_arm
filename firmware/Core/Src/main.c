@@ -12,7 +12,7 @@
 #include "misc.h"
 #include "stm32f10x.h"
 
-#define MOTOR_FRAME_MAX 16u
+#define MOTOR_FRAME_MAX 24u
 #define PC_LINE_MAX 96u
 #define RESPONSE_MAX 192u
 
@@ -23,8 +23,23 @@ typedef struct {
     float zero_offset_deg;
 } f32c_motor_context_t;
 
+typedef enum {
+    PID_PENDING_NONE = 0,
+    PID_PENDING_GET,
+    PID_PENDING_SET
+} pid_pending_type_t;
+
+typedef struct {
+    pid_pending_type_t type;
+    f32c_pid_field_t field;
+    uint8_t expected_value;
+    uint8_t verify_attempts;
+    uint8_t write_address_index;
+    uint32_t deadline_ms;
+} pid_pending_t;
+
 static arm_controller_t controller;
-static bool awaiting_zero_result;
+static pid_pending_t pid_pending[2];
 
 static f32c_motor_context_t shoulder_motor = {
     BSP_MOTOR_SHOULDER, ARM_SHOULDER_MOTOR_ID,
@@ -56,6 +71,30 @@ static bool send_frame_delayed(f32c_motor_context_t *motor, const uint8_t *frame
     }
     wait_ms(delay_ms);
     return true;
+}
+
+static bool pid_operation_active(const f32c_motor_context_t *motor)
+{
+    return pid_pending[(unsigned int)motor->bus].type != PID_PENDING_NONE;
+}
+
+static bool any_pid_operation_active(void)
+{
+    return pid_pending[0].type != PID_PENDING_NONE ||
+           pid_pending[1].type != PID_PENDING_NONE;
+}
+
+static bool pid_state_allowed(void)
+{
+    return arm_controller_pid_tuning_allowed(&controller);
+}
+
+static void refresh_feedback_deadlines(void)
+{
+    const uint32_t now_ms = bsp_time_now_ms();
+
+    controller.feedback_ms[0] = now_ms;
+    controller.feedback_ms[1] = now_ms;
 }
 
 static bool motor_enable(void *context)
@@ -111,6 +150,10 @@ static bool motor_request_angle(void *context)
 {
     uint8_t frame[8];
     f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
+
+    if (pid_operation_active(motor)) {
+        return true;
+    }
     return send_frame(motor, frame,
                       f32c_build_feedback_request(motor->motor_id,
                                                   F32C_FEEDBACK_TOTAL_ANGLE,
@@ -227,9 +270,245 @@ static void report_result(arm_result_t result, const char *success)
     bsp_pc_write(result == ARM_RESULT_OK ? success : result_error(result));
 }
 
+static f32c_motor_context_t *command_motor(arm_command_joint_t joint)
+{
+    return joint == ARM_COMMAND_JOINT_SHOULDER ? &shoulder_motor : &elbow_motor;
+}
+
+static const char *command_joint_name(arm_command_joint_t joint)
+{
+    return joint == ARM_COMMAND_JOINT_SHOULDER ? "SHOULDER" : "ELBOW";
+}
+
+static const char *motor_joint_name(const f32c_motor_context_t *motor)
+{
+    return motor->bus == BSP_MOTOR_SHOULDER ? "SHOULDER" : "ELBOW";
+}
+
+static f32c_pid_field_t command_pid_field(arm_command_pid_field_t field)
+{
+    return (f32c_pid_field_t)field;
+}
+
+static const char *pid_field_name(f32c_pid_field_t field)
+{
+    static const char *const names[] = {
+        "SPEED_KP", "SPEED_KI", "POSITION_KP", "POSITION_KI"
+    };
+
+    if ((unsigned int)field >= (sizeof(names) / sizeof(names[0]))) {
+        return "UNKNOWN";
+    }
+    return names[field];
+}
+
+static uint8_t pid_parameter_value(const f32c_parameters_t *parameters,
+                                   f32c_pid_field_t field)
+{
+    switch (field) {
+    case F32C_PID_SPEED_KP:
+        return parameters->speed_kp;
+    case F32C_PID_SPEED_KI:
+        return parameters->speed_ki;
+    case F32C_PID_POSITION_KP:
+        return parameters->position_kp;
+    case F32C_PID_POSITION_KI:
+        return parameters->position_ki;
+    default:
+        return 0u;
+    }
+}
+
+static bool request_pid_parameters(f32c_motor_context_t *motor)
+{
+    uint8_t frame[8];
+
+    return send_frame(motor, frame,
+                      f32c_build_parameters_request(F32C_PARAMETER_READ_ADDRESS,
+                                                     frame, sizeof(frame)));
+}
+
+static void discard_pending_motor_frame(f32c_motor_context_t *motor)
+{
+    uint8_t frame[MOTOR_FRAME_MAX];
+    size_t length;
+
+    while (bsp_motor_take_frame(motor->bus, frame, sizeof(frame), &length)) {
+    }
+}
+
+static bool begin_pid_set(f32c_motor_context_t *motor, f32c_pid_field_t field,
+                          uint8_t expected_value)
+{
+    pid_pending_t *pending = &pid_pending[(unsigned int)motor->bus];
+
+    if (pending->type != PID_PENDING_NONE) {
+        return false;
+    }
+    pending->type = PID_PENDING_SET;
+    pending->field = field;
+    pending->expected_value = expected_value;
+    pending->verify_attempts = 1u;
+    pending->write_address_index = 0u;
+    pending->deadline_ms = 0u;
+    return true;
+}
+
+static uint8_t pid_write_address(const f32c_motor_context_t *motor,
+                                 uint8_t address_index)
+{
+    static const uint8_t fallback_addresses[] = {0x00u, 0xFFu};
+
+    if (address_index == 0u) {
+        return motor->motor_id;
+    }
+    if (address_index <= sizeof(fallback_addresses)) {
+        return fallback_addresses[address_index - 1u];
+    }
+    return motor->motor_id;
+}
+
+static bool send_pid_write(f32c_motor_context_t *motor, pid_pending_t *pending)
+{
+    uint8_t frame[8];
+
+    wait_ms(ARM_PID_BUS_QUIET_MS);
+    refresh_feedback_deadlines();
+    discard_pending_motor_frame(motor);
+    return send_frame_delayed(
+        motor, frame,
+        f32c_build_pid(pid_write_address(motor, pending->write_address_index),
+                       pending->field, pending->expected_value,
+                       frame, sizeof(frame)),
+        ARM_F32C_COMMAND_DELAY_MS);
+}
+
+static bool start_pid_read(f32c_motor_context_t *motor, pid_pending_type_t type,
+                           f32c_pid_field_t field, uint8_t expected_value,
+                           uint32_t now_ms)
+{
+    pid_pending_t *pending = &pid_pending[(unsigned int)motor->bus];
+
+    if (pending->type != PID_PENDING_NONE) {
+        return false;
+    }
+    pending->type = type;
+    pending->field = field;
+    pending->expected_value = expected_value;
+    pending->verify_attempts = type == PID_PENDING_SET ? 1u : 0u;
+    pending->deadline_ms = now_ms + ARM_PID_RESPONSE_TIMEOUT_MS;
+    if (!request_pid_parameters(motor)) {
+        pending->type = PID_PENDING_NONE;
+        return false;
+    }
+    return true;
+}
+
+static void write_pid_parameters(const f32c_motor_context_t *motor,
+                                 const f32c_parameters_t *parameters)
+{
+    char response[RESPONSE_MAX];
+
+    (void)snprintf(response, sizeof(response),
+                   "PID JOINT=%s SPEED_KP=%u SPEED_KI=%u "
+                   "POSITION_KP=%u POSITION_KI=%u\r\n",
+                   motor_joint_name(motor),
+                   (unsigned int)parameters->speed_kp,
+                   (unsigned int)parameters->speed_ki,
+                   (unsigned int)parameters->position_kp,
+                   (unsigned int)parameters->position_ki);
+    bsp_pc_write(response);
+}
+
+static void handle_pid_parameters(f32c_motor_context_t *motor,
+                                  const f32c_parameters_t *parameters)
+{
+    const uint32_t now_ms = bsp_time_now_ms();
+    char response[RESPONSE_MAX];
+    pid_pending_t *pending = &pid_pending[(unsigned int)motor->bus];
+    const uint8_t actual_value = pid_parameter_value(parameters, pending->field);
+
+    refresh_feedback_deadlines();
+    write_pid_parameters(motor, parameters);
+    if (pending->type == PID_PENDING_SET) {
+        if (actual_value == pending->expected_value) {
+            (void)snprintf(response, sizeof(response),
+                           "OK PID_APPLIED JOINT=%s FIELD=%s VALUE=%u\r\n",
+                           motor_joint_name(motor), pid_field_name(pending->field),
+                           (unsigned int)actual_value);
+        }
+        else if (pending->verify_attempts < ARM_PID_VERIFY_MAX_ATTEMPTS) {
+            ++pending->verify_attempts;
+            wait_ms(ARM_PID_VERIFY_RETRY_MS);
+            refresh_feedback_deadlines();
+            if (request_pid_parameters(motor)) {
+                pending->deadline_ms = now_ms + ARM_PID_VERIFY_RETRY_MS +
+                                       ARM_PID_RESPONSE_TIMEOUT_MS;
+                return;
+            }
+            bsp_pc_write("ERR MOTOR_IO\r\n");
+            pending->type = PID_PENDING_NONE;
+            return;
+        }
+        else if (pending->write_address_index < 2u) {
+            ++pending->write_address_index;
+            pending->verify_attempts = 1u;
+            if (send_pid_write(motor, pending) && request_pid_parameters(motor)) {
+                (void)snprintf(response, sizeof(response),
+                               "OK PID_RETRYING_ADDRESS JOINT=%s ADDRESS=%u\r\n",
+                               motor_joint_name(motor),
+                               (unsigned int)pid_write_address(
+                                   motor, pending->write_address_index));
+                bsp_pc_write(response);
+                pending->deadline_ms = bsp_time_now_ms() +
+                                       ARM_PID_RESPONSE_TIMEOUT_MS;
+                return;
+            }
+            bsp_pc_write("ERR MOTOR_IO\r\n");
+            pending->type = PID_PENDING_NONE;
+            return;
+        }
+        else {
+            (void)snprintf(response, sizeof(response),
+                           "ERR PID_VERIFY_FAILED JOINT=%s FIELD=%s "
+                           "EXPECTED=%u ACTUAL=%u\r\n",
+                           motor_joint_name(motor), pid_field_name(pending->field),
+                           (unsigned int)pending->expected_value,
+                           (unsigned int)actual_value);
+        }
+        bsp_pc_write(response);
+    }
+    pending->type = PID_PENDING_NONE;
+}
+
+static void tick_pid_timeouts(uint32_t now_ms)
+{
+    unsigned int index;
+    char response[96];
+
+    for (index = 0u; index < 2u; ++index) {
+        if (pid_pending[index].type != PID_PENDING_NONE) {
+            controller.feedback_ms[index] = now_ms;
+        }
+        if (pid_pending[index].type != PID_PENDING_NONE &&
+            (int32_t)(now_ms - pid_pending[index].deadline_ms) >= 0) {
+            (void)snprintf(response, sizeof(response),
+                           "ERR PID_TIMEOUT JOINT=%s\r\n",
+                           index == (unsigned int)BSP_MOTOR_SHOULDER ?
+                           "SHOULDER" : "ELBOW");
+            bsp_pc_write(response);
+            pid_pending[index].type = PID_PENDING_NONE;
+            refresh_feedback_deadlines();
+        }
+    }
+}
+
 static void handle_command(const arm_command_t *command, uint32_t now_ms)
 {
     arm_result_t result;
+    f32c_motor_context_t *motor;
+    f32c_pid_field_t pid_field;
+    uint8_t frame[8];
     char x[20];
     char y[20];
     char shoulder[20];
@@ -241,11 +520,9 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
         report_result(arm_controller_enable(&controller, now_ms), "OK ENABLING\r\n");
         break;
     case ARM_COMMAND_DISABLE:
-        awaiting_zero_result = false;
         report_result(arm_controller_disable(&controller), "OK DISABLED\r\n");
         break;
     case ARM_COMMAND_STOP:
-        awaiting_zero_result = false;
         report_result(arm_controller_stop(&controller), "OK STOPPED\r\n");
         break;
     case ARM_COMMAND_GOTO:
@@ -273,16 +550,86 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
     case ARM_COMMAND_ZERO_CONFIRM:
         result = arm_controller_zero_confirm(&controller, now_ms);
         if (result == ARM_RESULT_OK) {
-            awaiting_zero_result = true;
-            bsp_pc_write("OK ZEROING\r\n");
+            bsp_pc_write("OK ZEROED\r\n");
         }
         else {
             bsp_pc_write(result_error(result));
         }
         break;
+    case ARM_COMMAND_PID_GET:
+        if (!pid_state_allowed()) {
+            bsp_pc_write("ERR PID_REQUIRES_DISABLED\r\n");
+            break;
+        }
+        motor = command_motor(command->joint);
+        if (!start_pid_read(motor, PID_PENDING_GET, F32C_PID_SPEED_KP,
+                            0u, now_ms)) {
+            bsp_pc_write(pid_operation_active(motor) ?
+                         "ERR PID_BUSY\r\n" : "ERR MOTOR_IO\r\n");
+            break;
+        }
+        (void)snprintf(response, sizeof(response),
+                       "OK PID_READING JOINT=%s\r\n",
+                       command_joint_name(command->joint));
+        bsp_pc_write(response);
+        break;
+    case ARM_COMMAND_PID_SET:
+        if (!pid_state_allowed()) {
+            bsp_pc_write("ERR PID_REQUIRES_DISABLED\r\n");
+            break;
+        }
+        motor = command_motor(command->joint);
+        if (pid_operation_active(motor)) {
+            bsp_pc_write("ERR PID_BUSY\r\n");
+            break;
+        }
+        pid_field = command_pid_field(command->pid_field);
+        if (!begin_pid_set(motor, pid_field, command->pid_value)) {
+            bsp_pc_write("ERR PID_BUSY\r\n");
+            break;
+        }
+        if (!send_pid_write(motor,
+                            &pid_pending[(unsigned int)motor->bus]) ||
+            !request_pid_parameters(motor)) {
+            pid_pending[(unsigned int)motor->bus].type = PID_PENDING_NONE;
+            bsp_pc_write("ERR MOTOR_IO\r\n");
+            break;
+        }
+        pid_pending[(unsigned int)motor->bus].deadline_ms =
+            bsp_time_now_ms() + ARM_PID_RESPONSE_TIMEOUT_MS;
+        (void)snprintf(response, sizeof(response),
+                       "OK PID_VERIFYING JOINT=%s FIELD=%s VALUE=%u\r\n",
+                       command_joint_name(command->joint), pid_field_name(pid_field),
+                       (unsigned int)command->pid_value);
+        bsp_pc_write(response);
+        break;
+    case ARM_COMMAND_PID_SAVE:
+        if (!pid_state_allowed()) {
+            bsp_pc_write("ERR PID_REQUIRES_DISABLED\r\n");
+            break;
+        }
+        motor = command_motor(command->joint);
+        if (pid_operation_active(motor)) {
+            bsp_pc_write("ERR PID_BUSY\r\n");
+            break;
+        }
+        if (!send_frame_delayed(motor, frame,
+                                f32c_build_save_parameters(motor->motor_id,
+                                                           frame, sizeof(frame)),
+                                ARM_F32C_SHORT_DELAY_MS)) {
+            bsp_pc_write("ERR MOTOR_IO\r\n");
+            break;
+        }
+        (void)snprintf(response, sizeof(response),
+                       "OK PID_SAVED JOINT=%s\r\n",
+                       command_joint_name(command->joint));
+        bsp_pc_write(response);
+        break;
     case ARM_COMMAND_HELP:
         bsp_pc_write("ENABLE | DISABLE | GOTO X Y | STATUS | STOP | "
-                     "ZERO PREPARE | ZERO CONFIRM | HELP\r\n");
+                     "ZERO PREPARE | ZERO CONFIRM | PID GET JOINT | "
+                     "PID SET JOINT LOOP KP|KI VALUE | "
+                     "PID SAVE JOINT CONFIRM | HELP\r\n");
         break;
     default:
         bsp_pc_write("ERR INVALID_COMMAND\r\n");
@@ -311,9 +658,14 @@ static void handle_motor_frames(f32c_motor_context_t *motor,
     uint8_t frame[MOTOR_FRAME_MAX];
     size_t length;
     f32c_feedback_t feedback;
+    f32c_parameters_t parameters;
 
     while (bsp_motor_take_frame(motor->bus, frame, sizeof(frame), &length)) {
-        if (f32c_parse_feedback(frame, length, &feedback) &&
+        if (f32c_parse_parameters(frame, length, &parameters) &&
+            parameters.motor_id == motor->motor_id && pid_operation_active(motor)) {
+            handle_pid_parameters(motor, &parameters);
+        }
+        else if (f32c_parse_feedback(frame, length, &feedback) &&
             feedback.motor_id == motor->motor_id &&
             feedback.type == F32C_FEEDBACK_TOTAL_ANGLE) {
             const float motor_angle_deg = (float)feedback.value / 10.0f;
@@ -330,15 +682,19 @@ static void report_state_transition(arm_state_t before, arm_state_t after)
         return;
     }
     if (after == ARM_STATE_READY && before == ARM_STATE_MOVING) {
-        bsp_pc_write("OK REACHED\r\n");
+        if (arm_controller_motion_completion(&controller) ==
+            ARM_MOTION_COMPLETION_SETTLED_WITH_ERROR) {
+            bsp_pc_write("WARN SETTLED_WITH_ERROR\r\n");
+        }
+        else {
+            bsp_pc_write("OK REACHED\r\n");
+        }
     }
     else if (after == ARM_STATE_READY && before == ARM_STATE_ENABLING) {
-        bsp_pc_write(awaiting_zero_result ? "OK ZEROED\r\n" : "OK ENABLED\r\n");
-        awaiting_zero_result = false;
+        bsp_pc_write("OK ENABLED\r\n");
     }
     else if (after == ARM_STATE_FAULT) {
         bsp_pc_write(result_error(arm_controller_fault(&controller)));
-        awaiting_zero_result = false;
     }
 }
 
@@ -359,8 +715,11 @@ int main(void)
         handle_pc_lines(now_ms);
         handle_motor_frames(&shoulder_motor, ARM_JOINT_SHOULDER, now_ms);
         handle_motor_frames(&elbow_motor, ARM_JOINT_ELBOW, now_ms);
+        tick_pid_timeouts(now_ms);
         before = arm_controller_state(&controller);
-        arm_controller_tick(&controller, now_ms);
+        if (!any_pid_operation_active()) {
+            arm_controller_tick(&controller, now_ms);
+        }
         report_state_transition(before, arm_controller_state(&controller));
     }
 }

@@ -97,6 +97,32 @@ size_t f32c_build_set_zero(uint8_t motor_id, uint8_t *frame, size_t capacity)
     return f32c_build_frame(motor_id, 0x0Au, NULL, 0u, frame, capacity);
 }
 
+size_t f32c_build_parameters_request(uint8_t motor_id,
+                                     uint8_t *frame, size_t capacity)
+{
+    return f32c_build_frame(motor_id, 0x0Cu, NULL, 0u, frame, capacity);
+}
+
+size_t f32c_build_pid(uint8_t motor_id, f32c_pid_field_t field, uint8_t value,
+                      uint8_t *frame, size_t capacity)
+{
+    static const uint8_t functions[] = {0x0Fu, 0x10u, 0x11u, 0x12u};
+    const uint16_t raw = value == 0u ? 0u : (uint16_t)value + 1u;
+    const uint8_t data[2] = {(uint8_t)(raw >> 8), (uint8_t)raw};
+
+    if ((unsigned int)field >= sizeof(functions)) {
+        return 0u;
+    }
+    return f32c_build_frame(motor_id, functions[field], data, sizeof(data),
+                            frame, capacity);
+}
+
+size_t f32c_build_save_parameters(uint8_t motor_id,
+                                  uint8_t *frame, size_t capacity)
+{
+    return f32c_build_frame(motor_id, 0x08u, NULL, 0u, frame, capacity);
+}
+
 bool f32c_parse_feedback(const uint8_t *frame, size_t length, f32c_feedback_t *feedback)
 {
     uint32_t raw;
@@ -115,5 +141,22 @@ bool f32c_parse_feedback(const uint8_t *frame, size_t length, f32c_feedback_t *f
     feedback->motor_id = frame[1];
     feedback->type = (f32c_feedback_type_t)frame[2];
     feedback->value = (int32_t)raw;
+    return true;
+}
+
+bool f32c_parse_parameters(const uint8_t *frame, size_t length,
+                           f32c_parameters_t *parameters)
+{
+    if (frame == NULL || parameters == NULL || length != 20u ||
+        frame[0] != F32C_FRAME_HEADER || frame[19] != F32C_FRAME_TAIL ||
+        frame[18] != f32c_bcc(frame, 18u)) {
+        return false;
+    }
+
+    parameters->motor_id = frame[1];
+    parameters->speed_kp = frame[14];
+    parameters->speed_ki = frame[15];
+    parameters->position_kp = frame[16];
+    parameters->position_ki = frame[17];
     return true;
 }

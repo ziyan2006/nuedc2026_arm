@@ -32,6 +32,12 @@ typedef enum {
     ARM_RESULT_INVALID_STATE
 } arm_result_t;
 
+typedef enum {
+    ARM_MOTION_COMPLETION_NONE = 0,
+    ARM_MOTION_COMPLETION_EXACT,
+    ARM_MOTION_COMPLETION_SETTLED_WITH_ERROR
+} arm_motion_completion_t;
+
 typedef struct {
     void *context;
     bool (*enable)(void *context);
@@ -54,8 +60,11 @@ typedef struct {
     uint32_t feedback_ms[2];
     uint32_t enable_started_ms;
     uint32_t motion_start_ms;
+    uint32_t settle_started_ms;
     uint32_t zero_deadline_ms;
     uint32_t next_feedback_request_ms;
+    arm_motion_completion_t motion_completion;
+    bool settling;
 } arm_controller_t;
 
 void arm_controller_init(arm_controller_t *controller,
@@ -72,7 +81,10 @@ void arm_controller_on_angle(arm_controller_t *controller, arm_joint_t joint,
                              float angle_deg, uint32_t now_ms);
 void arm_controller_tick(arm_controller_t *controller, uint32_t now_ms);
 arm_state_t arm_controller_state(const arm_controller_t *controller);
+bool arm_controller_pid_tuning_allowed(const arm_controller_t *controller);
 arm_result_t arm_controller_fault(const arm_controller_t *controller);
+arm_motion_completion_t arm_controller_motion_completion(
+    const arm_controller_t *controller);
 void arm_controller_current_point(const arm_controller_t *controller, arm_point_t *point);
 
 #endif

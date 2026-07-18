@@ -30,7 +30,8 @@ test('inverse kinematics returns both elbow directions when available', () => {
 
 test('solver rejects unreachable and joint-limit targets', () => {
   assert.equal(solveTarget(304, 0, { j1: 0, j2: 0 }).reason, 'UNREACHABLE');
-  assert.equal(solveTarget(-250, 0, { j1: 0, j2: 0 }).reason, 'JOINT_LIMIT');
+  assert.equal(solveTarget(-250, 0, { j1: 0, j2: 0 }).reachable, true);
+  assert.equal(solveTarget(0, -250, { j1: 0, j2: 0 }).reason, 'JOINT_LIMIT');
 });
 
 test('solver selects solution nearest current joints', () => {

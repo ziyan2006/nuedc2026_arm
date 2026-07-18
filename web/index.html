@@ -36,10 +36,45 @@
 
       <section class="zero-section">
         <div class="section-heading"><h2>零位标定</h2></div>
-        <p class="warning-copy">把当前伸直姿态定义为机械零位，不会自动运动。操作前请人工摆正并确认周围安全。</p>
+        <p class="warning-copy">请保持失能，人工摆直后再标定。标定会把当前伸直姿态定义为机械零位，不会自动运动；完成后请手动使能。</p>
         <button id="zeroPrepareButton" disabled>准备标定</button>
         <button id="zeroConfirmButton" class="warning" disabled>确认标定</button>
         <span id="zeroCountdown" class="countdown" aria-live="polite"></span>
+      </section>
+
+      <section class="pid-section">
+        <div class="section-heading">
+          <h2>电机 PID 调参</h2>
+          <span>0～255</span>
+        </div>
+        <p class="warning-copy">请先使能并保持机械臂静止、不要发送移动命令。参数过大可能导致高频振荡，请保持可立即断电。</p>
+        <label class="pid-joint-label" for="pidJointSelect">
+          调参关节
+          <select id="pidJointSelect">
+            <option value="SHOULDER">肩部</option>
+            <option value="ELBOW">肘部</option>
+          </select>
+        </label>
+        <button id="pidReadButton" disabled>读取设备参数</button>
+        <div class="pid-field-grid">
+          <label for="pidSpeedKpInput">速度 KP</label>
+          <input id="pidSpeedKpInput" type="number" min="0" max="255" step="1" inputmode="numeric" disabled>
+          <button id="pidSpeedKpApplyButton" class="compact" disabled>临时应用</button>
+
+          <label for="pidSpeedKiInput">速度 KI</label>
+          <input id="pidSpeedKiInput" type="number" min="0" max="255" step="1" inputmode="numeric" disabled>
+          <button id="pidSpeedKiApplyButton" class="compact" disabled>临时应用</button>
+
+          <label for="pidPositionKpInput">位置 KP</label>
+          <input id="pidPositionKpInput" type="number" min="0" max="255" step="1" inputmode="numeric" disabled>
+          <button id="pidPositionKpApplyButton" class="compact" disabled>临时应用</button>
+
+          <label for="pidPositionKiInput">位置 KI</label>
+          <input id="pidPositionKiInput" type="number" min="0" max="255" step="1" inputmode="numeric" disabled>
+          <button id="pidPositionKiApplyButton" class="compact" disabled>临时应用</button>
+        </div>
+        <button id="pidSaveButton" class="warning" disabled>保存到设备</button>
+        <output id="pidStatus" class="pid-status" aria-live="polite">请先读取参数</output>
       </section>
     </aside>
 
@@ -49,17 +84,21 @@
           <p class="eyebrow dark">点击选点 · 单位 mm</p>
           <h2>二维工作空间</h2>
         </div>
-        <span id="targetReason" class="target-reason" role="status"></span>
+        <div class="workspace-messages">
+          <span id="motionWarning" class="motion-warning" role="status"></span>
+          <span id="targetReason" class="target-reason" role="status"></span>
+        </div>
       </div>
-      <svg id="workspace" viewBox="0 0 760 640" role="img" aria-label="机械臂二维工作空间"></svg>
-      <div class="target-controls">
-        <div class="target-readout">
+      <div id="workspaceStage" class="workspace-stage">
+        <svg id="workspace" viewBox="0 0 760 400" role="img" aria-label="机械臂第一、第二象限工作空间"></svg>
+        <div id="targetPopover" class="target-popover" role="dialog" aria-label="确认机械臂目标" hidden>
           <output id="targetCoordinates">未选择目标</output>
           <output id="targetJoints">预计角度 --</output>
-        </div>
-        <div class="target-actions">
-          <button id="cancelTargetButton" disabled>取消目标</button>
-          <button id="confirmTargetButton" class="primary" disabled>确认前往</button>
+          <output id="targetSnapNotice" class="target-snap-notice"></output>
+          <div class="target-popover-actions">
+            <button id="cancelTargetButton" disabled>取消</button>
+            <button id="confirmTargetButton" class="primary" disabled>确认前往</button>
+          </div>
         </div>
       </div>
     </section>

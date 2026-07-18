@@ -26,8 +26,10 @@ int main(void)
 
     ASSERT_EQ_INT(ARM_IK_UNREACHABLE,
                   arm_inverse(304.0f, 0.0f, 0.0f, 0.0f, &solution));
-    ASSERT_EQ_INT(ARM_IK_JOINT_LIMIT,
-                  arm_inverse(-303.0f, 0.0f, 0.0f, 0.0f, &solution));
+    ASSERT_EQ_INT(ARM_IK_OK,
+                  arm_inverse(-303.88f, 0.0f, 0.0f, 0.0f, &solution));
+    ASSERT_NEAR(180.0f, solution.shoulder_deg, 0.1f);
+    ASSERT_NEAR(0.0f, solution.elbow_deg, 1.0f);
     ASSERT_EQ_INT(ARM_IK_OK,
                   arm_inverse(303.88f, 0.0f, 0.0f, 0.0f, &solution));
     ASSERT_NEAR(0.0f, solution.shoulder_deg, 0.05f);

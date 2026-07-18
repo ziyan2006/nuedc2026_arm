@@ -7,7 +7,7 @@
 #include "stm32f10x_usart.h"
 
 #define PC_LINE_CAPACITY 96u
-#define MOTOR_FRAME_CAPACITY 16u
+#define MOTOR_FRAME_CAPACITY 24u
 
 typedef struct {
     USART_TypeDef *usart;

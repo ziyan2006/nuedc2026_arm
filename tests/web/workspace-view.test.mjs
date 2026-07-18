@@ -49,7 +49,8 @@ test('world and screen coordinates round trip with inverted Y', () => {
   assert.ok(Math.abs(world.x - 120) < 0.001);
   assert.ok(Math.abs(world.y - 80) < 0.001);
   assert.ok(screen.y < viewport.originY);
-  assert.equal(viewport.originY, 320);
+  assert.ok(viewport.originY > 580);
+  assert.ok(worldToScreen({ x: 0, y: 0 }, viewport).y < 640);
 });
 
 test('reachable samples stay inside maximum radius', () => {
@@ -57,8 +58,10 @@ test('reachable samples stay inside maximum radius', () => {
   assert.ok(points.length > 20);
   assert.ok(points.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y)));
   assert.ok(points.every((point) => Math.hypot(point.x, point.y) <= 303.881));
-  assert.ok(points.some((point) => point.y < 0));
+  assert.ok(points.every((point) => point.y >= -0.001));
   assert.ok(points.some((point) => point.y > 0));
+  assert.ok(points.some((point) => point.x < 0));
+  assert.ok(points.some((point) => point.x > 0));
 });
 
 test('workspace view renders actual and preview poses independently', () => {

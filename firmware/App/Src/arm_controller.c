@@ -9,7 +9,7 @@
 
 static bool elapsed_exceeds(uint32_t now_ms, uint32_t then_ms, uint32_t limit_ms)
 {
-    return (uint32_t)(now_ms - then_ms) > limit_ms;
+    return (int32_t)(now_ms - then_ms) > (int32_t)limit_ms;
 }
 
 static bool deadline_reached(uint32_t now_ms, uint32_t deadline_ms)
@@ -33,6 +33,8 @@ static arm_result_t enter_fault(arm_controller_t *controller, arm_result_t fault
     disable_motors(controller);
     controller->fault = fault;
     controller->state = ARM_STATE_FAULT;
+    controller->motion_completion = ARM_MOTION_COMPLETION_NONE;
+    controller->settling = false;
     return fault;
 }
 
@@ -77,8 +79,11 @@ void arm_controller_init(arm_controller_t *controller,
     controller->feedback_ms[1] = now_ms;
     controller->enable_started_ms = now_ms;
     controller->motion_start_ms = now_ms;
+    controller->settle_started_ms = now_ms;
     controller->zero_deadline_ms = now_ms;
-    controller->next_feedback_request_ms = now_ms;
+    controller->next_feedback_request_ms = now_ms + ARM_DISABLED_FEEDBACK_PERIOD_MS;
+    controller->motion_completion = ARM_MOTION_COMPLETION_NONE;
+    controller->settling = false;
 }
 
 arm_result_t arm_controller_enable(arm_controller_t *controller, uint32_t now_ms)
@@ -89,6 +94,8 @@ arm_result_t arm_controller_enable(arm_controller_t *controller, uint32_t now_ms
     controller->feedback_valid[0] = false;
     controller->feedback_valid[1] = false;
     controller->fault = ARM_RESULT_OK;
+    controller->motion_completion = ARM_MOTION_COMPLETION_NONE;
+    controller->settling = false;
     if (!configure_motor(&controller->motors[0]) ||
         !configure_motor(&controller->motors[1])) {
         return enter_fault(controller, ARM_RESULT_MOTOR_IO);
@@ -109,6 +116,10 @@ arm_result_t arm_controller_disable(arm_controller_t *controller)
     controller->fault = ARM_RESULT_OK;
     controller->feedback_valid[0] = false;
     controller->feedback_valid[1] = false;
+    controller->motion_completion = ARM_MOTION_COMPLETION_NONE;
+    controller->settling = false;
+    controller->next_feedback_request_ms = controller->feedback_ms[0] +
+        ARM_DISABLED_FEEDBACK_PERIOD_MS;
     return ARM_RESULT_OK;
 }
 
@@ -161,13 +172,15 @@ arm_result_t arm_controller_goto(arm_controller_t *controller,
     controller->target_deg[0] = solution.shoulder_deg;
     controller->target_deg[1] = solution.elbow_deg;
     controller->motion_start_ms = now_ms;
+    controller->motion_completion = ARM_MOTION_COMPLETION_NONE;
+    controller->settling = false;
     controller->state = ARM_STATE_MOVING;
     return ARM_RESULT_OK;
 }
 
 arm_result_t arm_controller_zero_prepare(arm_controller_t *controller, uint32_t now_ms)
 {
-    if (controller == NULL || controller->state != ARM_STATE_READY) {
+    if (controller == NULL || controller->state != ARM_STATE_DISABLED) {
         return ARM_RESULT_INVALID_STATE;
     }
     controller->zero_deadline_ms = now_ms + ARM_ZERO_CONFIRM_TIMEOUT_MS;
@@ -183,7 +196,7 @@ arm_result_t arm_controller_zero_confirm(arm_controller_t *controller, uint32_t 
         return ARM_RESULT_INVALID_STATE;
     }
     if (deadline_reached(now_ms, controller->zero_deadline_ms)) {
-        controller->state = ARM_STATE_READY;
+        controller->state = ARM_STATE_DISABLED;
         return ARM_RESULT_INVALID_STATE;
     }
     for (index = 0u; index < 2u; ++index) {
@@ -195,12 +208,8 @@ arm_result_t arm_controller_zero_confirm(arm_controller_t *controller, uint32_t 
         }
         controller->feedback_valid[index] = false;
     }
-    if (!request_feedback(controller)) {
-        return enter_fault(controller, ARM_RESULT_MOTOR_IO);
-    }
-    controller->enable_started_ms = now_ms;
-    controller->next_feedback_request_ms = now_ms + ARM_FEEDBACK_REQUEST_PERIOD_MS;
-    controller->state = ARM_STATE_ENABLING;
+    controller->state = ARM_STATE_DISABLED;
+    controller->next_feedback_request_ms = now_ms;
     return ARM_RESULT_OK;
 }
 
@@ -219,8 +228,24 @@ void arm_controller_tick(arm_controller_t *controller, uint32_t now_ms)
 {
     unsigned int index;
 
-    if (controller == NULL || controller->state == ARM_STATE_DISABLED ||
-        controller->state == ARM_STATE_FAULT) {
+    if (controller == NULL || controller->state == ARM_STATE_FAULT) {
+        return;
+    }
+    if (controller->state == ARM_STATE_DISABLED ||
+        controller->state == ARM_STATE_ZERO_PENDING) {
+        if (deadline_reached(now_ms, controller->next_feedback_request_ms)) {
+            (void)request_feedback(controller);
+            controller->next_feedback_request_ms = now_ms +
+                ARM_DISABLED_FEEDBACK_PERIOD_MS;
+        }
+    }
+    if (controller->state == ARM_STATE_ZERO_PENDING) {
+        if (deadline_reached(now_ms, controller->zero_deadline_ms)) {
+            controller->state = ARM_STATE_DISABLED;
+        }
+        return;
+    }
+    if (controller->state == ARM_STATE_DISABLED) {
         return;
     }
     if (deadline_reached(now_ms, controller->next_feedback_request_ms)) {
@@ -248,21 +273,38 @@ void arm_controller_tick(arm_controller_t *controller, uint32_t now_ms)
             return;
         }
     }
-    if (controller->state == ARM_STATE_ZERO_PENDING) {
-        if (deadline_reached(now_ms, controller->zero_deadline_ms)) {
-            controller->state = ARM_STATE_READY;
-        }
-        return;
-    }
     if (controller->state == ARM_STATE_MOVING) {
-        if (fabsf(controller->current_deg[0] - controller->target_deg[0]) <=
-                ARM_POSITION_TOLERANCE_DEG &&
-            fabsf(controller->current_deg[1] - controller->target_deg[1]) <=
-                ARM_POSITION_TOLERANCE_DEG) {
+        const float shoulder_error = fabsf(controller->current_deg[0] -
+                                            controller->target_deg[0]);
+        const float elbow_error = fabsf(controller->current_deg[1] -
+                                         controller->target_deg[1]);
+
+        if (shoulder_error <= ARM_POSITION_TOLERANCE_DEG &&
+            elbow_error <= ARM_POSITION_TOLERANCE_DEG) {
+            controller->motion_completion = ARM_MOTION_COMPLETION_EXACT;
+            controller->settling = false;
             controller->state = ARM_STATE_READY;
         }
-        else if (elapsed_exceeds(now_ms, controller->motion_start_ms,
-                                 ARM_MOTION_TIMEOUT_MS)) {
+        else if (shoulder_error <= ARM_SETTLED_TOLERANCE_DEG &&
+                 elbow_error <= ARM_SETTLED_TOLERANCE_DEG) {
+            if (!controller->settling) {
+                controller->settling = true;
+                controller->settle_started_ms = now_ms;
+            }
+            else if (deadline_reached(now_ms, controller->settle_started_ms +
+                                               ARM_SETTLE_DURATION_MS)) {
+                controller->motion_completion =
+                    ARM_MOTION_COMPLETION_SETTLED_WITH_ERROR;
+                controller->settling = false;
+                controller->state = ARM_STATE_READY;
+            }
+        }
+        else {
+            controller->settling = false;
+        }
+        if (controller->state == ARM_STATE_MOVING && !controller->settling &&
+            elapsed_exceeds(now_ms, controller->motion_start_ms,
+                            ARM_MOTION_TIMEOUT_MS)) {
             (void)enter_fault(controller, ARM_RESULT_MOTION_TIMEOUT);
         }
     }
@@ -273,9 +315,21 @@ arm_state_t arm_controller_state(const arm_controller_t *controller)
     return controller == NULL ? ARM_STATE_FAULT : controller->state;
 }
 
+bool arm_controller_pid_tuning_allowed(const arm_controller_t *controller)
+{
+    return controller != NULL && controller->state == ARM_STATE_DISABLED;
+}
+
 arm_result_t arm_controller_fault(const arm_controller_t *controller)
 {
     return controller == NULL ? ARM_RESULT_INVALID_STATE : controller->fault;
+}
+
+arm_motion_completion_t arm_controller_motion_completion(
+    const arm_controller_t *controller)
+{
+    return controller == NULL ? ARM_MOTION_COMPLETION_NONE :
+                                controller->motion_completion;
 }
 
 void arm_controller_current_point(const arm_controller_t *controller, arm_point_t *point)

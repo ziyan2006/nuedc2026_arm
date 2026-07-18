@@ -98,11 +98,13 @@ test('serial session opens, parses a line, writes, and closes a port', async () 
     },
   };
   const session = new SerialSession();
+  assert.equal(session.connected, false);
   const lineReceived = new Promise((resolve) => {
     session.addEventListener('line', (event) => resolve(event.detail), { once: true });
   });
 
   await session.connect(fakePort);
+  assert.equal(session.connected, true);
   assert.equal(fakePort.openOptions.baudRate, 115200);
   session.send('STATUS');
   await session.whenIdle();
@@ -113,5 +115,6 @@ test('serial session opens, parses a line, writes, and closes a port', async () 
   assert.deepEqual(writes, ['STATUS\r\n']);
 
   await session.disconnect();
+  assert.equal(session.connected, false);
   assert.equal(fakePort.closed, true);
 });

@@ -91,6 +91,10 @@ export class SerialSession extends EventTarget {
     this.disconnectTask = null;
   }
 
+  get connected() {
+    return this.port !== null;
+  }
+
   async connect(port) {
     if (this.port) {
       throw new Error('Serial port is already open');

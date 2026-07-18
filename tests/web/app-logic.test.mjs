@@ -1,11 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const appSource = await readFile(new URL('../../web/app.mjs', import.meta.url), 'utf8');
+
+test('app wires the hidden debug bridge without adding UI', () => {
+  assert.match(appSource, /import \{ DebugBridge \} from '\.\/debug-bridge\.mjs';/);
+  assert.match(appSource, /const debugBridge = new DebugBridge\(\);/);
+  assert.match(appSource, /debugBridge\.publishLine/);
+  assert.match(appSource, /debugBridge\.publishError/);
+  assert.match(appSource, /debugBridge\.publishConnection/);
+  assert.match(appSource, /debugBridge\.start/);
+  assert.doesNotMatch(appSource, /debugBridge.*appendChild|debugBridge.*innerHTML/);
+});
 
 import {
   connectionDisplay,
+  formatPidGet,
+  formatPidSave,
+  formatPidSet,
   formatGoto,
   getPollInterval,
   hasTelemetryMismatch,
+  normalizeWorkspaceTarget,
+  placeTargetPopover,
 } from '../../web/app-logic.mjs';
 
 test('poll interval follows visibility and controller state', () => {
@@ -33,8 +51,56 @@ test('GOTO formatting uses one decimal place', () => {
   assert.equal(formatGoto({ x: 200.04, y: -80.06 }), 'GOTO 200.0 -80.1');
 });
 
+test('PID command formatting matches firmware grammar', () => {
+  assert.equal(formatPidGet('SHOULDER'), 'PID GET SHOULDER');
+  assert.equal(formatPidSet('ELBOW', 'POSITION', 'KI', 7),
+    'PID SET ELBOW POSITION KI 7');
+  assert.equal(formatPidSave('SHOULDER'), 'PID SAVE SHOULDER CONFIRM');
+});
+
 test('telemetry mismatch compares joint-derived and reported endpoints', () => {
   assert.equal(hasTelemetryMismatch({ j1: 0, j2: 0, x: 303.88, y: 0 }), false);
   assert.equal(hasTelemetryMismatch({ j1: 0, j2: 0, x: 290, y: 0 }), true);
   assert.equal(hasTelemetryMismatch({ j1: null, j2: 0, x: 290, y: 0 }), false);
+});
+
+test('target popover stays near the point and flips at top-right edges', () => {
+  assert.deepEqual(
+    placeTargetPopover(
+      { x: 200, y: 200 },
+      { width: 120, height: 80 },
+      { width: 500, height: 400 },
+    ),
+    { left: 212, top: 108 },
+  );
+  assert.deepEqual(
+    placeTargetPopover(
+      { x: 480, y: 20 },
+      { width: 120, height: 80 },
+      { width: 500, height: 400 },
+    ),
+    { left: 348, top: 32 },
+  );
+});
+
+test('workspace targets snap only near the maximum reach', () => {
+  assert.deepEqual(
+    normalizeWorkspaceTarget({ x: 303.88, y: 0 }),
+    { accepted: true, snapped: false, target: { x: 303.88, y: 0 } },
+  );
+
+  const snapped = normalizeWorkspaceTarget({ x: 313.88, y: 0 });
+  assert.equal(snapped.accepted, true);
+  assert.equal(snapped.snapped, true);
+  assert.ok(Math.abs(snapped.target.x - 303.88) < 1e-6);
+  assert.ok(Math.abs(snapped.target.y) < 1e-6);
+
+  assert.deepEqual(
+    normalizeWorkspaceTarget({ x: 324, y: 0 }),
+    { accepted: false, snapped: false, target: null, reason: 'UNREACHABLE' },
+  );
+  assert.deepEqual(
+    normalizeWorkspaceTarget({ x: 300, y: -1 }),
+    { accepted: false, snapped: false, target: null, reason: 'LOWER_HALF_PLANE' },
+  );
 });

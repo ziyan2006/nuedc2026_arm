@@ -85,8 +85,35 @@ export function parseFirmwareLine(line) {
     };
   }
 
+  if (tokens[0] === 'PID') {
+    const values = Object.fromEntries(
+      tokens.slice(1).map((token) => token.split('=', 2)),
+    );
+    const speedKp = Number(values.SPEED_KP);
+    const speedKi = Number(values.SPEED_KI);
+    const positionKp = Number(values.POSITION_KP);
+    const positionKi = Number(values.POSITION_KI);
+    if (
+      ['SHOULDER', 'ELBOW'].includes(values.JOINT)
+      && [speedKp, speedKi, positionKp, positionKi].every(Number.isFinite)
+    ) {
+      return {
+        kind: 'pid',
+        joint: values.JOINT,
+        speedKp,
+        speedKi,
+        positionKp,
+        positionKi,
+      };
+    }
+  }
+
   if (normalized === 'OK REACHED') {
     return { kind: 'reached' };
+  }
+
+  if (normalized === 'WARN SETTLED_WITH_ERROR') {
+    return { kind: 'settled-with-error' };
   }
 
   if (tokens[0] === 'OK') {

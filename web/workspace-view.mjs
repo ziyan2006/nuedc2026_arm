@@ -4,17 +4,15 @@ import { forwardKinematics } from './arm-kinematics.mjs';
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
 export function createViewport(width, height) {
-  const reach = (
-    ARM_CONFIG.link1Mm
-    + ARM_CONFIG.link2Mm
-    + ARM_CONFIG.workspace.paddingMm
-  );
+  const maximumReach = ARM_CONFIG.link1Mm + ARM_CONFIG.link2Mm;
+  const reach = maximumReach + ARM_CONFIG.workspace.paddingMm;
+  const scale = Math.min(width / (reach * 2), height / reach);
   return {
     width,
     height,
-    scale: Math.min(width / (reach * 2), height / (reach * 2)),
+    scale,
     originX: width / 2,
-    originY: height / 2,
+    originY: height - ARM_CONFIG.workspace.paddingMm * scale,
   };
 }
 
@@ -46,7 +44,10 @@ export function sampleReachablePoints(
       j2 <= ARM_CONFIG.elbowDeg.max;
       j2 += stepDeg
     ) {
-      points.push(forwardKinematics(j1, j2).end);
+      const point = forwardKinematics(j1, j2).end;
+      if (point.y >= -0.001) {
+        points.push(point);
+      }
     }
   }
   return points;
@@ -137,10 +138,8 @@ export class WorkspaceView {
     const reach = ARM_CONFIG.link1Mm + ARM_CONFIG.link2Mm;
 
     for (let value = -300; value <= 300; value += 50) {
-      const verticalStart = worldToScreen({ x: value, y: -reach }, this.viewport);
+      const verticalStart = worldToScreen({ x: value, y: 0 }, this.viewport);
       const verticalEnd = worldToScreen({ x: value, y: reach }, this.viewport);
-      const horizontalStart = worldToScreen({ x: -reach, y: value }, this.viewport);
-      const horizontalEnd = worldToScreen({ x: reach, y: value }, this.viewport);
       const stroke = value === 0 ? '#657386' : '#dfe5ec';
       const strokeWidth = value === 0 ? 1.5 : 1;
 
@@ -152,15 +151,6 @@ export class WorkspaceView {
         stroke,
         'stroke-width': strokeWidth,
       }, this.grid);
-      this.make('line', {
-        x1: horizontalStart.x,
-        y1: horizontalStart.y,
-        x2: horizontalEnd.x,
-        y2: horizontalEnd.y,
-        stroke,
-        'stroke-width': strokeWidth,
-      }, this.grid);
-
       if (value % 100 === 0) {
         const xLabel = this.make('text', {
           x: verticalStart.x + 4,
@@ -169,15 +159,29 @@ export class WorkspaceView {
           'font-size': 11,
         }, this.grid);
         xLabel.textContent = String(value);
-        if (value !== 0) {
-          const yLabel = this.make('text', {
-            x: this.viewport.originX + 5,
-            y: horizontalStart.y - 4,
-            fill: '#657386',
-            'font-size': 11,
-          }, this.grid);
-          yLabel.textContent = String(value);
-        }
+      }
+    }
+
+    for (let value = 0; value <= 300; value += 50) {
+      const horizontalStart = worldToScreen({ x: -reach, y: value }, this.viewport);
+      const horizontalEnd = worldToScreen({ x: reach, y: value }, this.viewport);
+      const stroke = value === 0 ? '#657386' : '#dfe5ec';
+      this.make('line', {
+        x1: horizontalStart.x,
+        y1: horizontalStart.y,
+        x2: horizontalEnd.x,
+        y2: horizontalEnd.y,
+        stroke,
+        'stroke-width': value === 0 ? 1.5 : 1,
+      }, this.grid);
+      if (value > 0 && value % 100 === 0) {
+        const yLabel = this.make('text', {
+          x: this.viewport.originX + 5,
+          y: horizontalStart.y - 4,
+          fill: '#657386',
+          'font-size': 11,
+        }, this.grid);
+        yLabel.textContent = String(value);
       }
     }
   }
@@ -196,6 +200,15 @@ export class WorkspaceView {
       x: (event.clientX - bounds.left) * this.viewport.width / bounds.width,
       y: (event.clientY - bounds.top) * this.viewport.height / bounds.height,
     }, this.viewport);
+  }
+
+  worldToElement(point) {
+    const bounds = this.svg.getBoundingClientRect();
+    const screen = worldToScreen(point, this.viewport);
+    return {
+      x: screen.x * bounds.width / this.viewport.width,
+      y: screen.y * bounds.height / this.viewport.height,
+    };
   }
 
   setLine(line, start, end) {

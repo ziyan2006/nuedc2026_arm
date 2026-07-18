@@ -45,11 +45,31 @@ test('moving reached error and unknown stay distinct', () => {
   );
   assert.deepEqual(parseFirmwareLine('OK REACHED'), { kind: 'reached' });
   assert.deepEqual(
+    parseFirmwareLine('WARN SETTLED_WITH_ERROR'),
+    { kind: 'settled-with-error' },
+  );
+  assert.deepEqual(
     parseFirmwareLine('ERR JOINT_LIMIT'),
     { kind: 'error', code: 'JOINT_LIMIT' },
   );
   assert.deepEqual(
     parseFirmwareLine('boot text'),
     { kind: 'unknown', raw: 'boot text' },
+  );
+});
+
+test('PID parameter lines expose both loop gains and joint', () => {
+  assert.deepEqual(
+    parseFirmwareLine(
+      'PID JOINT=SHOULDER SPEED_KP=10 SPEED_KI=9 POSITION_KP=50 POSITION_KI=5',
+    ),
+    {
+      kind: 'pid',
+      joint: 'SHOULDER',
+      speedKp: 10,
+      speedKi: 9,
+      positionKp: 50,
+      positionKi: 5,
+    },
   );
 });

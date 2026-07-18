@@ -1,8 +1,13 @@
 import {
   connectionDisplay,
   formatGoto,
+  formatPidGet,
+  formatPidSave,
+  formatPidSet,
   getPollInterval,
   hasTelemetryMismatch,
+  normalizeWorkspaceTarget,
+  placeTargetPopover,
 } from './app-logic.mjs';
 import { forwardKinematics, solveTarget } from './arm-kinematics.mjs';
 import {
@@ -11,6 +16,7 @@ import {
   reduceFirmwareEvent,
 } from './control-state.mjs';
 import { SerialSession } from './serial-session.mjs';
+import { DebugBridge } from './debug-bridge.mjs';
 import { WorkspaceView } from './workspace-view.mjs';
 
 const byId = (id) => document.getElementById(id);
@@ -25,10 +31,25 @@ const elements = {
   zeroPrepareButton: byId('zeroPrepareButton'),
   zeroConfirmButton: byId('zeroConfirmButton'),
   zeroCountdown: byId('zeroCountdown'),
+  pidJointSelect: byId('pidJointSelect'),
+  pidReadButton: byId('pidReadButton'),
+  pidSpeedKpInput: byId('pidSpeedKpInput'),
+  pidSpeedKiInput: byId('pidSpeedKiInput'),
+  pidPositionKpInput: byId('pidPositionKpInput'),
+  pidPositionKiInput: byId('pidPositionKiInput'),
+  pidSpeedKpApplyButton: byId('pidSpeedKpApplyButton'),
+  pidSpeedKiApplyButton: byId('pidSpeedKiApplyButton'),
+  pidPositionKpApplyButton: byId('pidPositionKpApplyButton'),
+  pidPositionKiApplyButton: byId('pidPositionKiApplyButton'),
+  pidSaveButton: byId('pidSaveButton'),
+  pidStatus: byId('pidStatus'),
+  workspaceStage: byId('workspaceStage'),
   workspace: byId('workspace'),
+  targetPopover: byId('targetPopover'),
   targetReason: byId('targetReason'),
   targetCoordinates: byId('targetCoordinates'),
   targetJoints: byId('targetJoints'),
+  targetSnapNotice: byId('targetSnapNotice'),
   cancelTargetButton: byId('cancelTargetButton'),
   confirmTargetButton: byId('confirmTargetButton'),
   controllerState: byId('controllerState'),
@@ -39,6 +60,7 @@ const elements = {
   yValue: byId('yValue'),
   elbowValue: byId('elbowValue'),
   telemetryWarning: byId('telemetryWarning'),
+  motionWarning: byId('motionWarning'),
   commandForm: byId('commandForm'),
   commandInput: byId('commandInput'),
   commandSendButton: byId('commandSendButton'),
@@ -50,8 +72,22 @@ let state = createControlState();
 let pollTimer = null;
 let zeroTimer = null;
 let disconnecting = false;
+let targetPopoverTarget = null;
 const session = new SerialSession();
+const debugBridge = new DebugBridge();
 const workspaceView = new WorkspaceView(elements.workspace);
+const pidInputs = [
+  elements.pidSpeedKpInput,
+  elements.pidSpeedKiInput,
+  elements.pidPositionKpInput,
+  elements.pidPositionKiInput,
+];
+const pidApplyButtons = [
+  elements.pidSpeedKpApplyButton,
+  elements.pidSpeedKiApplyButton,
+  elements.pidPositionKpApplyButton,
+  elements.pidPositionKiApplyButton,
+];
 
 function metricText(element, text) {
   element.querySelector('strong').textContent = text;
@@ -70,9 +106,75 @@ function log(direction, text, kind = 'normal') {
 
 function resetTargetDisplay() {
   workspaceView.clearPreview();
+  targetPopoverTarget = null;
+  elements.targetPopover.hidden = true;
   elements.targetCoordinates.textContent = '未选择目标';
   elements.targetJoints.textContent = '预计角度 --';
+  elements.targetSnapNotice.textContent = '';
   elements.targetReason.textContent = '';
+}
+
+function positionTargetPopover() {
+  if (elements.targetPopover.hidden || targetPopoverTarget === null) return;
+  const stageBounds = elements.workspaceStage.getBoundingClientRect();
+  const panelBounds = elements.targetPopover.getBoundingClientRect();
+  const anchor = workspaceView.worldToElement(targetPopoverTarget);
+  const position = placeTargetPopover(
+    anchor,
+    { width: panelBounds.width, height: panelBounds.height },
+    { width: stageBounds.width, height: stageBounds.height },
+  );
+  elements.targetPopover.style.left = `${position.left}px`;
+  elements.targetPopover.style.top = `${position.top}px`;
+}
+
+function showTargetPopover(target) {
+  targetPopoverTarget = target;
+  elements.targetPopover.hidden = false;
+  positionTargetPopover();
+}
+
+function selectedPidJoint() {
+  return elements.pidJointSelect.value;
+}
+
+function setPidStatus(text, error = false) {
+  elements.pidStatus.textContent = text;
+  elements.pidStatus.classList.toggle('error', error);
+}
+
+function showSelectedPidParameters() {
+  const parameters = state.pid[selectedPidJoint()];
+  const values = parameters
+    ? [parameters.speedKp, parameters.speedKi, parameters.positionKp, parameters.positionKi]
+    : ['', '', '', ''];
+  pidInputs.forEach((input, index) => {
+    input.value = values[index];
+  });
+  if (parameters) {
+    setPidStatus(`设备参数已读取：速度 ${parameters.speedKp}/${parameters.speedKi}，位置 ${parameters.positionKp}/${parameters.positionKi}`);
+  }
+  else {
+    setPidStatus('请先读取参数');
+  }
+}
+
+function pidInputValue(input) {
+  const value = input.valueAsNumber;
+  return Number.isInteger(value) && value >= 0 && value <= 255 ? value : null;
+}
+
+function applyPidField(loop, term, input) {
+  if (!derivePermissions(state).pidTune) return;
+  const value = pidInputValue(input);
+  if (value === null) {
+    setPidStatus('参数必须是 0～255 的整数', true);
+    input.focus();
+    return;
+  }
+  if (sendCommand(formatPidSet(selectedPidJoint(), loop, term, value))) {
+    setPidStatus('已发送临时参数，等待设备回读校验…');
+  }
 }
 
 function render() {
@@ -87,6 +189,11 @@ function render() {
   elements.statusButton.disabled = !permissions.status;
   elements.zeroPrepareButton.disabled = !permissions.zeroPrepare;
   elements.zeroConfirmButton.disabled = !permissions.zeroConfirm;
+  elements.pidJointSelect.disabled = !state.connected;
+  elements.pidReadButton.disabled = !permissions.pidTune;
+  elements.pidSaveButton.disabled = !permissions.pidTune;
+  pidInputs.forEach((input) => { input.disabled = !permissions.pidTune; });
+  pidApplyButtons.forEach((button) => { button.disabled = !permissions.pidTune; });
   elements.confirmTargetButton.disabled = !permissions.confirmTarget;
   elements.cancelTargetButton.disabled = state.pendingTarget === null;
   elements.commandInput.disabled = !permissions.manualCommand;
@@ -114,6 +221,9 @@ function render() {
 
   elements.telemetryWarning.textContent = hasTelemetryMismatch(state)
     ? '角度计算位置与 STM32 返回坐标不一致'
+    : '';
+  elements.motionWarning.textContent = state.motionWarning === 'SETTLED_WITH_ERROR'
+    ? '存在稳态误差，实线为实际位置'
     : '';
 }
 
@@ -156,6 +266,7 @@ async function connect() {
       : await navigator.serial.requestPort();
     await session.connect(port);
     setState({ ...createControlState(), connected: true });
+    void debugBridge.publishConnection(true, state);
     log('SYS', '串口已连接', 'system');
     sendCommand('STATUS', { dedupeKey: 'status' });
   }
@@ -182,6 +293,7 @@ async function disconnect() {
   finally {
     resetTargetDisplay();
     setState(createControlState());
+    void debugBridge.publishConnection(false, state);
     log('SYS', '串口已断开', 'system');
     disconnecting = false;
   }
@@ -206,7 +318,17 @@ function handleWorkspaceClick(event) {
     return;
   }
 
-  const target = workspaceView.eventToWorld(event);
+  const rawTarget = workspaceView.eventToWorld(event);
+  const normalizedTarget = normalizeWorkspaceTarget(rawTarget);
+  if (!normalizedTarget.accepted) {
+    resetTargetDisplay();
+    elements.targetReason.textContent = normalizedTarget.reason === 'LOWER_HALF_PLANE'
+      ? '目标必须位于第一、第二象限'
+      : '目标超出最大工作半径';
+    setState({ ...state, pendingTarget: null, targetValid: false });
+    return;
+  }
+  const target = normalizedTarget.target;
   const result = solveTarget(target.x, target.y, { j1: state.j1, j2: state.j2 });
   if (!result.reachable) {
     resetTargetDisplay();
@@ -224,8 +346,14 @@ function handleWorkspaceClick(event) {
   workspaceView.renderPreview(roundedTarget, result.selected);
   elements.targetCoordinates.textContent = `X=${roundedTarget.x.toFixed(1)} Y=${roundedTarget.y.toFixed(1)} mm`;
   elements.targetJoints.textContent = `预计 J1=${result.selected.j1.toFixed(1)}° J2=${result.selected.j2.toFixed(1)}°`;
-  elements.targetReason.textContent = '等待确认，不会立即运动';
+  elements.targetSnapNotice.textContent = normalizedTarget.snapped
+    ? '已吸附到最大伸直位置'
+    : '';
+  elements.targetReason.textContent = normalizedTarget.snapped
+    ? '最大半径 303.88 mm，等待确认'
+    : '等待确认，不会立即运动';
   setState({ ...state, pendingTarget: roundedTarget, targetValid: true });
+  showTargetPopover(roundedTarget);
 }
 
 function startZeroCountdown() {
@@ -247,6 +375,12 @@ function normalizeControllerState(nextState, event) {
       return { ...nextState, controllerState: 'READY' };
     }
     if (event.message === 'DISABLED') {
+      return { ...nextState, controllerState: 'DISABLED' };
+    }
+    if (event.message === 'ZERO_PENDING') {
+      return { ...nextState, controllerState: 'ZERO_PENDING' };
+    }
+    if (event.message === 'ZEROED') {
       return { ...nextState, controllerState: 'DISABLED' };
     }
   }
@@ -272,7 +406,11 @@ elements.cancelTargetButton.addEventListener('click', () => {
 });
 elements.confirmTargetButton.addEventListener('click', () => {
   if (!derivePermissions(state).confirmTarget) return;
-  if (sendCommand(formatGoto(state.pendingTarget))) setCommandingState('COMMANDING', false);
+  if (sendCommand(formatGoto(state.pendingTarget))) {
+    elements.targetPopover.hidden = true;
+    targetPopoverTarget = null;
+    setCommandingState('COMMANDING', false);
+  }
 });
 elements.zeroPrepareButton.addEventListener('click', () => {
   if (!sendCommand('ZERO PREPARE')) return;
@@ -286,6 +424,35 @@ elements.zeroConfirmButton.addEventListener('click', () => {
   elements.zeroCountdown.textContent = '';
   setState({ ...state, zeroConfirmUntil: 0 });
 });
+elements.pidJointSelect.addEventListener('change', showSelectedPidParameters);
+elements.pidReadButton.addEventListener('click', () => {
+  if (!derivePermissions(state).pidTune) return;
+  if (sendCommand(formatPidGet(selectedPidJoint()))) {
+    setPidStatus('正在读取设备参数…');
+  }
+});
+elements.pidSpeedKpApplyButton.addEventListener('click', () => {
+  applyPidField('SPEED', 'KP', elements.pidSpeedKpInput);
+});
+elements.pidSpeedKiApplyButton.addEventListener('click', () => {
+  applyPidField('SPEED', 'KI', elements.pidSpeedKiInput);
+});
+elements.pidPositionKpApplyButton.addEventListener('click', () => {
+  applyPidField('POSITION', 'KP', elements.pidPositionKpInput);
+});
+elements.pidPositionKiApplyButton.addEventListener('click', () => {
+  applyPidField('POSITION', 'KI', elements.pidPositionKiInput);
+});
+elements.pidSaveButton.addEventListener('click', () => {
+  if (!derivePermissions(state).pidTune) return;
+  const jointName = selectedPidJoint() === 'SHOULDER' ? '肩部' : '肘部';
+  if (!window.confirm(`确认把当前 ${jointName} PID 参数永久保存到电机？保存前请确认参数已经稳定运行。`)) {
+    return;
+  }
+  if (sendCommand(formatPidSave(selectedPidJoint()))) {
+    setPidStatus('正在保存到设备…');
+  }
+});
 elements.commandForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const command = elements.commandInput.value.trim();
@@ -296,20 +463,23 @@ elements.commandForm.addEventListener('submit', (event) => {
 elements.clearLogButton.addEventListener('click', () => elements.serialLog.replaceChildren());
 
 session.addEventListener('line', ({ detail }) => {
-  log('RX <', detail.line, detail.event.kind === 'error' ? 'error' : 'normal');
+  const logKind = detail.event.kind === 'error'
+    ? 'error'
+    : detail.event.kind === 'settled-with-error' ? 'warning' : 'normal';
+  log('RX <', detail.line, logKind);
   let nextState = normalizeControllerState(
     reduceFirmwareEvent(state, detail.event),
     detail.event,
   );
   if (
-    nextState.controllerState !== 'READY'
+    !['READY', 'ZERO_PENDING'].includes(nextState.controllerState)
     || (Number.isFinite(nextState.fault) && nextState.fault !== 0)
   ) {
     clearInterval(zeroTimer);
     elements.zeroCountdown.textContent = '';
     nextState = { ...nextState, zeroConfirmUntil: 0 };
   }
-  if (detail.event.kind === 'reached') {
+  if (['reached', 'settled-with-error'].includes(detail.event.kind)) {
     resetTargetDisplay();
     sendCommand('STATUS', { dedupeKey: 'status' });
   }
@@ -320,18 +490,39 @@ session.addEventListener('line', ({ detail }) => {
     sendCommand('STATUS', { dedupeKey: 'status' });
   }
   setState(nextState);
+  void debugBridge.publishLine(detail, nextState);
+  if (detail.event.kind === 'pid' && detail.event.joint === selectedPidJoint()) {
+    showSelectedPidParameters();
+  }
+  else if (detail.event.kind === 'ok' && detail.event.message.startsWith('PID_APPLIED')) {
+    setPidStatus('临时参数已应用，并通过设备回读校验');
+  }
+  else if (detail.event.kind === 'ok' && detail.event.message.startsWith('PID_SAVED')) {
+    setPidStatus('参数已永久保存到电机');
+  }
+  else if (detail.event.kind === 'error' && detail.event.code.startsWith('PID_')) {
+    setPidStatus(`调参失败：${detail.event.code}`, true);
+  }
 });
 
 session.addEventListener('error', ({ detail }) => {
   log('ERR', detail.message, 'error');
+  void debugBridge.publishError(detail, state);
   void disconnect();
 });
 
 document.addEventListener('visibilitychange', schedulePoll);
 navigator.serial?.addEventListener('disconnect', () => void disconnect());
 window.addEventListener('beforeunload', () => {
+  debugBridge.stop();
   void session.disconnect();
 });
+window.addEventListener('resize', positionTargetPopover);
 
 resetTargetDisplay();
 render();
+void debugBridge.start({
+  sendCommand,
+  getState: () => state,
+  isSerialConnected: () => session.connected,
+});

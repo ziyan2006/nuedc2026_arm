@@ -13,7 +13,21 @@ const requiredIds = [
   'zeroPrepareButton',
   'zeroConfirmButton',
   'zeroCountdown',
+  'pidJointSelect',
+  'pidReadButton',
+  'pidSpeedKpInput',
+  'pidSpeedKiInput',
+  'pidPositionKpInput',
+  'pidPositionKiInput',
+  'pidSpeedKpApplyButton',
+  'pidSpeedKiApplyButton',
+  'pidPositionKpApplyButton',
+  'pidPositionKiApplyButton',
+  'pidSaveButton',
+  'pidStatus',
   'workspace',
+  'workspaceStage',
+  'targetPopover',
   'targetReason',
   'targetCoordinates',
   'targetJoints',
@@ -40,6 +54,9 @@ test('page contains every application binding and safety wording', async () => {
   }
   assert.match(html, /零位标定/);
   assert.match(html, /不会自动运动/);
+  assert.match(html, /保持失能/);
+  assert.match(html, /保存到设备/);
+  assert.match(html, /振荡/);
   assert.match(html, /type="module" src="\.\/app\.mjs"/);
 });
 
@@ -49,14 +66,23 @@ test('styles preserve three columns and visible emergency stop', async () => {
   assert.match(css, /grid-template-columns/);
   assert.match(css, /\.danger\s*\{/);
   assert.match(css, /position:\s*sticky/);
+  assert.match(css, /\.workspace-stage\s*\{[^}]*aspect-ratio:\s*760\s*\/\s*400/s);
   assert.match(css, /\.log-error\s*\{/);
   assert.match(css, /\[hidden\]\s*\{[^}]*display:\s*none/s);
+  assert.match(css, /grid-template-columns:\s*260px\s+minmax\(500px,\s*1fr\)\s+310px/);
+  assert.match(css, /\.pid-field-grid input\s*\{[^}]*text-align:\s*center/s);
+  assert.match(css, /font-variant-numeric:\s*tabular-nums/);
+  assert.match(css, /::-webkit-inner-spin-button/);
 });
 
 test('application source includes all safety commands and lifecycle hooks', async () => {
-  const source = await readFile(new URL('../../web/app.mjs', import.meta.url), 'utf8');
+  const source = [
+    await readFile(new URL('../../web/app.mjs', import.meta.url), 'utf8'),
+    await readFile(new URL('../../web/app-logic.mjs', import.meta.url), 'utf8'),
+  ].join('\n');
   for (const marker of [
     'ENABLE', 'DISABLE', 'STOP', 'STATUS', 'ZERO PREPARE', 'ZERO CONFIRM',
+    'PID GET', 'PID SET', 'PID SAVE', 'window.confirm',
     'visibilitychange', 'beforeunload', 'navigator.serial.getPorts',
   ]) {
     assert.ok(source.includes(marker), `missing app marker: ${marker}`);

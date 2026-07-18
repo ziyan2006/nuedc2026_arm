@@ -2,6 +2,7 @@
 #define COMMAND_PARSER_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef enum {
     ARM_COMMAND_INVALID = 0,
@@ -12,13 +13,31 @@ typedef enum {
     ARM_COMMAND_STOP,
     ARM_COMMAND_ZERO_PREPARE,
     ARM_COMMAND_ZERO_CONFIRM,
+    ARM_COMMAND_PID_GET,
+    ARM_COMMAND_PID_SET,
+    ARM_COMMAND_PID_SAVE,
     ARM_COMMAND_HELP
 } arm_command_type_t;
+
+typedef enum {
+    ARM_COMMAND_JOINT_SHOULDER = 0,
+    ARM_COMMAND_JOINT_ELBOW
+} arm_command_joint_t;
+
+typedef enum {
+    ARM_COMMAND_PID_SPEED_KP = 0,
+    ARM_COMMAND_PID_SPEED_KI,
+    ARM_COMMAND_PID_POSITION_KP,
+    ARM_COMMAND_PID_POSITION_KI
+} arm_command_pid_field_t;
 
 typedef struct {
     arm_command_type_t type;
     float x_mm;
     float y_mm;
+    arm_command_joint_t joint;
+    arm_command_pid_field_t pid_field;
+    uint8_t pid_value;
 } arm_command_t;
 
 bool command_parse(const char *line, arm_command_t *command);

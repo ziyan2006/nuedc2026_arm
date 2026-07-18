@@ -22,6 +22,17 @@ if (-not (Test-Path -LiteralPath $NodePath -PathType Leaf)) {
 
 Push-Location $repoRoot
 try {
+    $powerShellTests = @(
+        Get-ChildItem -LiteralPath 'tests\web' -File -Filter '*.test.ps1'
+        Get-Item -LiteralPath 'tests\web\start-ui-smoke.ps1'
+    )
+    foreach ($test in $powerShellTests) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $test.FullName
+        if ($LASTEXITCODE -ne 0) {
+            throw "PowerShell web test failed: $($test.Name)"
+        }
+    }
+
     $tests = @(Get-ChildItem -LiteralPath 'tests\web' -File -Filter '*.test.mjs' |
         Select-Object -ExpandProperty FullName)
     if ($tests.Count -eq 0) {

@@ -28,6 +28,43 @@ export function formatGoto(target) {
   return `GOTO ${target.x.toFixed(1)} ${target.y.toFixed(1)}`;
 }
 
+export function formatPidGet(joint) {
+  return `PID GET ${joint}`;
+}
+
+export function formatPidSet(joint, loop, term, value) {
+  return `PID SET ${joint} ${loop} ${term} ${value}`;
+}
+
+export function formatPidSave(joint) {
+  return `PID SAVE ${joint} CONFIRM`;
+}
+
+export function normalizeWorkspaceTarget(point) {
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+    return { accepted: false, snapped: false, target: null, reason: 'UNREACHABLE' };
+  }
+  if (point.y < 0) {
+    return { accepted: false, snapped: false, target: null, reason: 'LOWER_HALF_PLANE' };
+  }
+
+  const maximumReach = ARM_CONFIG.link1Mm + ARM_CONFIG.link2Mm;
+  const radius = Math.hypot(point.x, point.y);
+  if (radius <= maximumReach) {
+    return { accepted: true, snapped: false, target: { x: point.x, y: point.y } };
+  }
+  if (radius > maximumReach + ARM_CONFIG.workspace.maxReachSnapMm) {
+    return { accepted: false, snapped: false, target: null, reason: 'UNREACHABLE' };
+  }
+
+  const scale = maximumReach / radius;
+  return {
+    accepted: true,
+    snapped: true,
+    target: { x: point.x * scale, y: point.y * scale },
+  };
+}
+
 export function hasTelemetryMismatch(state) {
   if (![
     state.j1,
@@ -43,4 +80,27 @@ export function hasTelemetryMismatch(state) {
     calculated.x - state.x,
     calculated.y - state.y,
   ) > ARM_CONFIG.telemetryMismatchMm;
+}
+
+export function placeTargetPopover(
+  anchor,
+  panel,
+  container,
+  gap = 12,
+  padding = 8,
+) {
+  let left = anchor.x + gap;
+  let top = anchor.y - panel.height - gap;
+
+  if (left + panel.width > container.width - padding) {
+    left = anchor.x - panel.width - gap;
+  }
+  if (top < padding) {
+    top = anchor.y + gap;
+  }
+
+  return {
+    left: Math.max(padding, Math.min(left, container.width - panel.width - padding)),
+    top: Math.max(padding, Math.min(top, container.height - panel.height - padding)),
+  };
 }
