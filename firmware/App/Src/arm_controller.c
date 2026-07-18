@@ -17,6 +17,17 @@ static bool deadline_reached(uint32_t now_ms, uint32_t deadline_ms)
     return (int32_t)(now_ms - deadline_ms) >= 0;
 }
 
+static float clamp_float(float value, float minimum, float maximum)
+{
+    if (value < minimum) {
+        return minimum;
+    }
+    if (value > maximum) {
+        return maximum;
+    }
+    return value;
+}
+
 static void disable_motors(arm_controller_t *controller)
 {
     unsigned int index;
@@ -35,7 +46,63 @@ static arm_result_t enter_fault(arm_controller_t *controller, arm_result_t fault
     controller->state = ARM_STATE_FAULT;
     controller->motion_completion = ARM_MOTION_COMPLETION_NONE;
     controller->settling = false;
+    controller->position_correction_deg[0] = 0.0f;
+    controller->position_correction_deg[1] = 0.0f;
     return fault;
+}
+
+static bool apply_position_correction(arm_controller_t *controller,
+                                      uint32_t now_ms)
+{
+    unsigned int index;
+    const bool correction_active =
+        controller->state == ARM_STATE_MOVING ||
+        (controller->state == ARM_STATE_READY &&
+         controller->motion_completion != ARM_MOTION_COMPLETION_NONE);
+
+    if (!correction_active ||
+        !deadline_reached(now_ms, controller->next_position_correction_ms)) {
+        return true;
+    }
+    controller->next_position_correction_ms = now_ms +
+        ARM_POSITION_CORRECTION_PERIOD_MS;
+    for (index = 0u; index < 2u; ++index) {
+        const float error_deg = controller->target_deg[index] -
+                                controller->current_deg[index];
+        float trim_deg;
+        float command_deg;
+        int32_t command_tenths;
+
+        if (fabsf(error_deg) <= ARM_POSITION_TOLERANCE_DEG) {
+            continue;
+        }
+        trim_deg = controller->position_correction_deg[index] +
+            clamp_float(error_deg * ARM_POSITION_CORRECTION_GAIN,
+                        -ARM_POSITION_CORRECTION_STEP_DEG,
+                        ARM_POSITION_CORRECTION_STEP_DEG);
+        controller->position_correction_deg[index] = clamp_float(
+            trim_deg, -ARM_POSITION_CORRECTION_MAX_DEG,
+            ARM_POSITION_CORRECTION_MAX_DEG);
+        command_deg = controller->target_deg[index] +
+            controller->position_correction_deg[index];
+        if (index == (unsigned int)ARM_JOINT_SHOULDER) {
+            command_deg = clamp_float(command_deg,
+                                       ARM_SHOULDER_MIN_DEG,
+                                       ARM_SHOULDER_MAX_DEG);
+        }
+        else {
+            command_deg = clamp_float(command_deg,
+                                       ARM_ELBOW_MIN_DEG,
+                                       ARM_ELBOW_MAX_DEG);
+        }
+        command_tenths = (int32_t)lroundf(command_deg * 10.0f);
+        if (controller->motors[index].set_position == NULL ||
+            !controller->motors[index].set_position(
+                controller->motors[index].context, command_tenths)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool configure_motor(const arm_motor_port_t *motor)
@@ -82,8 +149,13 @@ void arm_controller_init(arm_controller_t *controller,
     controller->settle_started_ms = now_ms;
     controller->zero_deadline_ms = now_ms;
     controller->next_feedback_request_ms = now_ms + ARM_DISABLED_FEEDBACK_PERIOD_MS;
+    controller->next_position_correction_ms = now_ms;
+    controller->position_correction_deg[0] = 0.0f;
+    controller->position_correction_deg[1] = 0.0f;
     controller->motion_completion = ARM_MOTION_COMPLETION_NONE;
     controller->settling = false;
+    controller->position_correction_deg[0] = 0.0f;
+    controller->position_correction_deg[1] = 0.0f;
 }
 
 arm_result_t arm_controller_enable(arm_controller_t *controller, uint32_t now_ms)
@@ -118,6 +190,8 @@ arm_result_t arm_controller_disable(arm_controller_t *controller)
     controller->feedback_valid[1] = false;
     controller->motion_completion = ARM_MOTION_COMPLETION_NONE;
     controller->settling = false;
+    controller->position_correction_deg[0] = 0.0f;
+    controller->position_correction_deg[1] = 0.0f;
     controller->next_feedback_request_ms = controller->feedback_ms[0] +
         ARM_DISABLED_FEEDBACK_PERIOD_MS;
     return ARM_RESULT_OK;
@@ -172,6 +246,10 @@ arm_result_t arm_controller_goto(arm_controller_t *controller,
     controller->target_deg[0] = solution.shoulder_deg;
     controller->target_deg[1] = solution.elbow_deg;
     controller->motion_start_ms = now_ms;
+    controller->next_position_correction_ms = now_ms +
+        ARM_POSITION_CORRECTION_PERIOD_MS;
+    controller->position_correction_deg[0] = 0.0f;
+    controller->position_correction_deg[1] = 0.0f;
     controller->motion_completion = ARM_MOTION_COMPLETION_NONE;
     controller->settling = false;
     controller->state = ARM_STATE_MOVING;
@@ -273,7 +351,20 @@ void arm_controller_tick(arm_controller_t *controller, uint32_t now_ms)
             return;
         }
     }
+    if ((controller->state == ARM_STATE_MOVING ||
+         (controller->state == ARM_STATE_READY &&
+          controller->motion_completion != ARM_MOTION_COMPLETION_NONE)) &&
+        !apply_position_correction(controller, now_ms)) {
+        (void)enter_fault(controller, ARM_RESULT_MOTOR_IO);
+        return;
+    }
     if (controller->state == ARM_STATE_MOVING) {
+        const uint32_t settle_duration_ms =
+            fabsf(controller->position_correction_deg[0]) > 0.0001f ||
+            fabsf(controller->position_correction_deg[1]) > 0.0001f
+                ? ARM_POSITION_CORRECTION_SETTLE_DURATION_MS
+                : ARM_SETTLE_DURATION_MS;
+
         const float shoulder_error = fabsf(controller->current_deg[0] -
                                             controller->target_deg[0]);
         const float elbow_error = fabsf(controller->current_deg[1] -
@@ -292,7 +383,7 @@ void arm_controller_tick(arm_controller_t *controller, uint32_t now_ms)
                 controller->settle_started_ms = now_ms;
             }
             else if (deadline_reached(now_ms, controller->settle_started_ms +
-                                               ARM_SETTLE_DURATION_MS)) {
+                                               settle_duration_ms)) {
                 controller->motion_completion =
                     ARM_MOTION_COMPLETION_SETTLED_WITH_ERROR;
                 controller->settling = false;

@@ -63,6 +63,8 @@ typedef struct {
     uint32_t settle_started_ms;
     uint32_t zero_deadline_ms;
     uint32_t next_feedback_request_ms;
+    uint32_t next_position_correction_ms;
+    float position_correction_deg[2];
     arm_motion_completion_t motion_completion;
     bool settling;
 } arm_controller_t;

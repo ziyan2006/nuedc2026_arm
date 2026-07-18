@@ -144,6 +144,14 @@ int main(void)
     arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 600u);
     arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 600u);
     arm_controller_tick(&controller, 600u);
+    ASSERT_EQ_INT(ARM_STATE_MOVING, arm_controller_state(&controller));
+    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 1599u);
+    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 1599u);
+    arm_controller_tick(&controller, 1599u);
+    ASSERT_EQ_INT(ARM_STATE_MOVING, arm_controller_state(&controller));
+    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 1600u);
+    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 1600u);
+    arm_controller_tick(&controller, 1600u);
     ASSERT_EQ_INT(ARM_STATE_READY, arm_controller_state(&controller));
     ASSERT_EQ_INT(ARM_MOTION_COMPLETION_SETTLED_WITH_ERROR,
                   arm_controller_motion_completion(&controller));
@@ -161,13 +169,13 @@ int main(void)
     arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 1100u);
     arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 1100u);
     arm_controller_tick(&controller, 1100u);
-    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 1599u);
-    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 1599u);
-    arm_controller_tick(&controller, 1599u);
+    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 2599u);
+    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 2599u);
+    arm_controller_tick(&controller, 2599u);
     ASSERT_EQ_INT(ARM_STATE_MOVING, arm_controller_state(&controller));
-    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 1600u);
-    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 1600u);
-    arm_controller_tick(&controller, 1600u);
+    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 2600u);
+    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 2600u);
+    arm_controller_tick(&controller, 2600u);
     ASSERT_EQ_INT(ARM_STATE_READY, arm_controller_state(&controller));
 
     ASSERT_EQ_INT(ARM_RESULT_OK,
@@ -213,5 +221,74 @@ int main(void)
     arm_controller_tick(&controller, 14000u);
     ASSERT_EQ_INT(ARM_STATE_DISABLED, arm_controller_state(&controller));
     ASSERT_EQ_INT(ARM_RESULT_OK, arm_controller_fault(&controller));
+
+    {
+        arm_controller_t correction_controller;
+        fake_motor_t correction_shoulder = {0};
+        fake_motor_t correction_elbow = {0};
+        int32_t initial_command;
+
+        arm_controller_init(&correction_controller,
+                            make_port(&correction_shoulder),
+                            make_port(&correction_elbow), 0u);
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_enable(&correction_controller, 0u));
+        arm_controller_on_angle(&correction_controller,
+                                ARM_JOINT_SHOULDER, 0.0f, 10u);
+        arm_controller_on_angle(&correction_controller,
+                                ARM_JOINT_ELBOW, 0.0f, 10u);
+        arm_controller_tick(&correction_controller, 10u);
+        ASSERT_EQ_INT(ARM_STATE_READY,
+                      arm_controller_state(&correction_controller));
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_goto(&correction_controller,
+                                           200.0f, 80.0f, 20u));
+        initial_command = correction_shoulder.last_position_tenths;
+        arm_controller_on_angle(&correction_controller,
+                                ARM_JOINT_SHOULDER, 60.0f, 120u);
+        arm_controller_on_angle(&correction_controller,
+                                ARM_JOINT_ELBOW, -90.0f, 120u);
+        arm_controller_tick(&correction_controller, 120u);
+        ASSERT_TRUE(correction_shoulder.position_count > 1);
+        ASSERT_TRUE(correction_shoulder.last_position_tenths > initial_command);
+    }
+    {
+        arm_controller_t hold_controller;
+        fake_motor_t hold_shoulder = {0};
+        fake_motor_t hold_elbow = {0};
+        int position_count_after_reached;
+
+        arm_controller_init(&hold_controller,
+                            make_port(&hold_shoulder),
+                            make_port(&hold_elbow), 0u);
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_enable(&hold_controller, 0u));
+        arm_controller_on_angle(&hold_controller,
+                                ARM_JOINT_SHOULDER, 0.0f, 10u);
+        arm_controller_on_angle(&hold_controller,
+                                ARM_JOINT_ELBOW, 90.0f, 10u);
+        arm_controller_tick(&hold_controller, 10u);
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_goto(&hold_controller,
+                                           151.94f, 151.94f, 20u));
+        arm_controller_on_angle(&hold_controller,
+                                ARM_JOINT_SHOULDER, 0.0f, 120u);
+        arm_controller_on_angle(&hold_controller,
+                                ARM_JOINT_ELBOW, 90.0f, 120u);
+        arm_controller_tick(&hold_controller, 120u);
+        ASSERT_EQ_INT(ARM_STATE_READY,
+                      arm_controller_state(&hold_controller));
+        position_count_after_reached = hold_shoulder.position_count;
+
+        arm_controller_on_angle(&hold_controller,
+                                ARM_JOINT_SHOULDER, -4.0f, 220u);
+        arm_controller_on_angle(&hold_controller,
+                                ARM_JOINT_ELBOW, 90.0f, 220u);
+        arm_controller_tick(&hold_controller, 220u);
+        ASSERT_EQ_INT(ARM_STATE_READY,
+                      arm_controller_state(&hold_controller));
+        ASSERT_TRUE(hold_shoulder.position_count > position_count_after_reached);
+        ASSERT_TRUE(hold_shoulder.last_position_tenths > 0);
+    }
     return 0;
 }
