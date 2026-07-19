@@ -6,8 +6,6 @@
 #include "arm_config.h"
 
 #define ARM_PI 3.14159265358979323846f
-#define ARM_IK_EDGE_EPSILON 0.00001f
-
 static float degrees_to_radians(float degrees)
 {
     return degrees * ARM_PI / 180.0f;
@@ -71,6 +69,9 @@ arm_ik_status_t arm_inverse(float x_mm, float y_mm,
     arm_ik_solution_t positive_branch;
     arm_ik_solution_t negative_branch;
     float cosine_elbow;
+    float radius_mm;
+    float minimum_reach_mm;
+    float maximum_reach_mm;
     bool positive_valid;
     bool negative_valid;
 
@@ -79,14 +80,18 @@ arm_ik_status_t arm_inverse(float x_mm, float y_mm,
         return ARM_IK_INVALID_ARGUMENT;
     }
 
+    radius_mm = hypotf(x_mm, y_mm);
+    minimum_reach_mm = fabsf(ARM_LINK_1_MM - ARM_LINK_2_MM);
+    maximum_reach_mm = ARM_LINK_1_MM + ARM_LINK_2_MM;
+    if (radius_mm > maximum_reach_mm + ARM_IK_EDGE_TOLERANCE_MM ||
+        radius_mm < minimum_reach_mm - ARM_IK_EDGE_TOLERANCE_MM) {
+        return ARM_IK_UNREACHABLE;
+    }
+
     cosine_elbow = (x_mm * x_mm + y_mm * y_mm -
                     ARM_LINK_1_MM * ARM_LINK_1_MM -
                     ARM_LINK_2_MM * ARM_LINK_2_MM) /
                    (2.0f * ARM_LINK_1_MM * ARM_LINK_2_MM);
-    if (cosine_elbow > 1.0f + ARM_IK_EDGE_EPSILON ||
-        cosine_elbow < -1.0f - ARM_IK_EDGE_EPSILON) {
-        return ARM_IK_UNREACHABLE;
-    }
     if (cosine_elbow > 1.0f) {
         cosine_elbow = 1.0f;
     }

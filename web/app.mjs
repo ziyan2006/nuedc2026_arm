@@ -480,7 +480,6 @@ session.addEventListener('line', ({ detail }) => {
     nextState = { ...nextState, zeroConfirmUntil: 0 };
   }
   if (['reached', 'settled-with-error'].includes(detail.event.kind)) {
-    resetTargetDisplay();
     sendCommand('STATUS', { dedupeKey: 'status' });
   }
   if (detail.event.kind === 'error') {

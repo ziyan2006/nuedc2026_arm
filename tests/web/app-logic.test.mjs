@@ -14,6 +14,16 @@ test('app wires the hidden debug bridge without adding UI', () => {
   assert.doesNotMatch(appSource, /debugBridge.*appendChild|debugBridge.*innerHTML/);
 });
 
+test('motion completion keeps the workspace target preview visible', () => {
+  const completionHandler = appSource.match(
+    /if \(\['reached', 'settled-with-error'\]\.includes\(detail\.event\.kind\)\) \{[\s\S]*?\n  \}/,
+  );
+
+  assert.ok(completionHandler);
+  assert.doesNotMatch(completionHandler[0], /resetTargetDisplay\(\)/);
+  assert.match(completionHandler[0], /sendCommand\('STATUS'/);
+});
+
 import {
   connectionDisplay,
   formatPidGet,

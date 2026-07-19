@@ -3,6 +3,7 @@
 
 #define ARM_LINK_1_MM 151.94f
 #define ARM_LINK_2_MM 151.94f
+#define ARM_IK_EDGE_TOLERANCE_MM 0.1f
 #define ARM_SHOULDER_MIN_DEG 0.0f
 #define ARM_SHOULDER_MAX_DEG 180.0f
 #define ARM_ELBOW_MIN_DEG (-150.0f)

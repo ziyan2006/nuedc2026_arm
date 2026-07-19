@@ -34,6 +34,10 @@ int main(void)
                   arm_inverse(303.88f, 0.0f, 0.0f, 0.0f, &solution));
     ASSERT_NEAR(0.0f, solution.shoulder_deg, 0.05f);
     ASSERT_NEAR(0.0f, solution.elbow_deg, 0.05f);
+    ASSERT_EQ_INT(ARM_IK_OK,
+                  arm_inverse(303.9f, 0.0f, 0.0f, 0.0f, &solution));
+    ASSERT_NEAR(0.0f, solution.shoulder_deg, 0.05f);
+    ASSERT_NEAR(0.0f, solution.elbow_deg, 0.05f);
 
     ASSERT_EQ_INT(ARM_IK_INVALID_ARGUMENT,
                   arm_inverse(NAN, 0.0f, 0.0f, 0.0f, &solution));

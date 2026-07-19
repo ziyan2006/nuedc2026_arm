@@ -219,3 +219,21 @@ test('settled warning persists until a new motion or exact reach', () => {
   }, { kind: 'reached' });
   assert.equal(state.motionWarning, null);
 });
+
+test('motion completion retains the displayed target but disables confirmation', () => {
+  const target = { x: 280, y: 0 };
+
+  for (const event of [
+    { kind: 'reached' },
+    { kind: 'settled-with-error' },
+  ]) {
+    const state = reduceFirmwareEvent({
+      ...createControlState(),
+      pendingTarget: target,
+      targetValid: true,
+    }, event);
+
+    assert.deepEqual(state.pendingTarget, target);
+    assert.equal(state.targetValid, false);
+  }
+});

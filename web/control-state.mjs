@@ -42,7 +42,6 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
   if (event.kind === 'reached') {
     return {
       ...state,
-      pendingTarget: null,
       targetValid: false,
       motionWarning: null,
     };
@@ -51,7 +50,6 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
   if (event.kind === 'settled-with-error') {
     return {
       ...state,
-      pendingTarget: null,
       targetValid: false,
       motionWarning: 'SETTLED_WITH_ERROR',
     };
