@@ -1,257 +1,259 @@
-# STM32F103 二自由度机械臂
+# STM32F103 二自由度机械臂控制系统
 
-本项目使用 `STM32F103C8T6` 控制两台 WHEELTEC F32C 无刷电机，构建二关节平面机械臂。第一阶段目标是通过电脑串口输入末端坐标 `(X, Y)`，由 STM32 完成逆运动学计算、安全检查和双关节位置控制。
+本项目以 `STM32F103C8T6` 为控制器，驱动两台 WHEELTEC F32C 无刷电机组成二维平面机械臂，并提供 Windows 本地网页控制台。系统支持末端坐标运动、零位标定、F32C PID 调参、整体升降舵机和末端电磁铁控制。
 
-当前仓库已完成首版离线实现，包括 F32C 协议、二维运动学、命令解析、控制状态机、三路串口 BSP、Keil 工程和 STM32CubeIDE 官方 GNU 工具链构建配置。实机操作前请先阅读启动检查单：
+可直接在浏览器离线打开的操作手册：[`README.html`](README.html)。
 
-- `docs/superpowers/specs/2026-07-17-f103-2d-arm-design.md`
-- `docs/bringup-checklist.md`
+> **安全提示：** 本系统会直接驱动机械臂。首次操作必须空载、低速、清空运动范围，并准备好电机电源侧的物理断电手段。网页 `STOP` 只是软件急停，不能替代断电。
+
+## 当前能力
+
+- 二连杆逆运动学：在第一、第二象限点击目标点，固件计算关节目标并执行点到点运动。
+- 实时姿态显示：显示肩角 `J1`、肘角 `J2`、末端 `(X,Y)` 和肘部坐标；标定后即使电机失能，人工摆动也会刷新姿态。
+- 安全状态机：默认失能；关节限位、不可达目标、通信反馈超时和运动超时均会拒绝或停止运动。
+- 零位标定：将当前人工摆直的姿态定义为机械零位，不会自动寻找零位。
+- PID 调参：读取、临时写入、回读校验和确认后保存肩部/肘部 F32C PID 参数。
+- 整体升降：`PA0` 输出 270° 舵机 PWM，工作范围限制为 `210°～270°`；当前目标会保存到 STM32 内部 Flash 并在下次上电恢复，但上电不输出 PWM。
+- 末端电磁铁：`PB5` 输出 MOSFET 驱动信号；高电平吸附、低电平释放；上电默认释放。
+- Windows 网页控制台：使用 Chrome/Edge Web Serial，通过 `start_ui.bat` 一键启动。
 
 ## 系统参数
 
-| 参数 | 数值 |
+| 参数 | 当前值 |
 | --- | --- |
-| 主控制器 | STM32F103C8T6 |
-| 电机 | 2 × WHEELTEC F32C |
-| 第一连杆长度 `L1` | 151.94 mm |
-| 第二连杆长度 `L2` | 151.94 mm |
-| 理论最大工作半径 | 303.88 mm |
-| 肩关节范围 `θ1` | 0° ～ 180° |
-| 肘关节范围 `θ2` | -150° ～ +150° |
-| 首版负载 | 空载 |
-| 电机通信 | TTL 3.3 V，115200 8N1 |
-| 控制方式 | 末端坐标控制、关节空间点到点运动 |
+| 主控制器 | STM32F103C8T6（64 KB Flash / 20 KB RAM） |
+| 关节电机 | 2 × WHEELTEC F32C |
+| 连杆长度 | `L1 = 151.94 mm`，`L2 = 151.94 mm` |
+| 理论最大半径 | `303.88 mm` |
+| 肩关节范围 `J1` | `0°～180°` |
+| 肘关节范围 `J2` | `-150°～+150°` |
+| 默认关节速度 | `5 RPM`（约 `30°/s`） |
+| 电机通信 | TTL `3.3 V`，`115200 8N1` |
+| 升降舵机 | 270°，工作范围 `210°～270°` |
+| 末端电磁铁 | `PB5` 高电平吸附，需外接 MOSFET/继电器驱动 |
 
-## 坐标系
+## 坐标与工作空间
 
-- 肩关节轴心为原点 `(0, 0)`。
-- 水平向右为 `+X`，机械臂平面内向上为 `+Y`。
-- 两段连杆向 `+X` 方向伸直时，`θ1 = 0°`、`θ2 = 0°`。
-- 关节逆时针旋转为正角度。
-- `θ2` 表示第二连杆相对第一连杆的夹角。
+- 肩关节轴心是原点 `(0, 0)`，单位为毫米。
+- 向右为 `+X`，向上为 `+Y`。
+- 两段连杆向 `+X` 完全伸直时，`J1 = 0°`、`J2 = 0°`。
+- 关节逆时针方向为正；`J2` 是第二连杆相对第一连杆的夹角。
+- 网页仅接受第一、第二象限（`Y ≥ 0`）内的目标；接近最大半径的点击会吸附到 `303.88 mm` 圆周。
+- 目标必须同时满足两关节限位。不可达目标返回 `ERR UNREACHABLE` 或 `ERR JOINT_LIMIT`，不会发送位置命令。
 
-## 串口分配
+## 硬件与接线
 
-项目采用双电机独立串口架构：
+### 主机、电机和扩展接口
 
-| 接口 | STM32 引脚 | 用途 |
-| --- | --- | --- |
-| USART1 | PA9 / PA10 | 电脑命令与状态输出 |
-| USART2 | PA2 / PA3 | 肩关节 F32C |
-| USART3 | PB10 / PB11 | 肘关节 F32C |
+| 功能 | STM32 引脚 | 外部连接 | 说明 |
+| --- | --- | --- | --- |
+| 主机串口 TX | `PA9` / USART1_TX | USB-TTL / CH340 RX；或 DX-BT24 RX | 网页控制台和调试命令输出 |
+| 主机串口 RX | `PA10` / USART1_RX | USB-TTL / CH340 TX；或 DX-BT24 TX | 命令输入 |
+| 肩部电机 TX | `PA2` / USART2_TX | 肩部 F32C RX（针 3） | 115200 8N1 |
+| 肩部电机 RX | `PA3` / USART2_RX | 肩部 F32C TX（针 1） | 反馈角度回传 |
+| 肘部电机 TX | `PB10` / USART3_TX | 肘部 F32C RX（针 3） | 115200 8N1 |
+| 肘部电机 RX | `PB11` / USART3_RX | 肘部 F32C TX（针 1） | 反馈角度回传 |
+| 升降舵机 PWM | `PA0` / TIM2_CH1 | 舵机信号线 | 50 Hz PWM，工作角度 210°～270° |
+| 末端电磁铁 | `PB5` | MOSFET / 继电器驱动输入 | 高电平吸附，默认低电平 |
+| 预留 I²C | `PB6` / `PB7` | 视觉模块 I²C SCL / SDA | 当前未被固件占用 |
 
-两台电机分别占用独立串口，因此可以同时保留出厂默认地址 `ID=2`。F32C 的使能、模式、速度和位置帧之间必须保留短暂间隔；连续无间隔发送可能导致模式帧丢失，使位置控制误以速度模式运行。
+两台 F32C 分别使用独立 UART，因此均可保留出厂默认地址 `ID=2`。所有 UART 都是 **3.3 V TTL**，不得直接接入 5 V 逻辑电平。
 
-两个电机使用独立的 `8～15 V` 电源链路。STM32、USB-TTL 和两个电机必须共地，电机不能由 STM32 的 `5 V` 或 `3.3 V` 引脚供电。
+### 电源与电磁铁驱动
 
-## 串口命令
+- 电机使用独立 `8～15 V` 电源链路；不得由 STM32 的 `5 V` 或 `3.3 V` 引脚供电。
+- STM32、USB-TTL、肩部电机、肘部电机、舵机电源和电磁铁电源必须共地。
+- 电磁铁线圈**不得直接接 `PB5`**。推荐低边 N-MOSFET：`PB5 → 100 Ω → Gate`、Gate 对地 `10 kΩ` 下拉、线圈并反向续流二极管。
+- 大电流回路应在电源附近闭合，避免电机或线圈电流经过 MCU/串口地线。
 
-所有命令使用 ASCII 文本并以换行结束，坐标单位为毫米。
+更多扩展板接口、连接器针脚和布线建议见 [`docs/expansion-board-pinout.md`](docs/expansion-board-pinout.md)。
 
-```text
-ENABLE
-DISABLE
-GOTO 200 80
-STATUS
-STOP
-ZERO PREPARE
-ZERO CONFIRM
-PID GET SHOULDER
-PID GET ELBOW
-PID SET SHOULDER SPEED KP 10
-PID SET SHOULDER SPEED KI 9
-PID SET SHOULDER POSITION KP 50
-PID SET SHOULDER POSITION KI 5
-PID SAVE SHOULDER CONFIRM
-HELP
-```
+## 构建、烧录与测试
 
-PID 参数范围为 `0～255`。F32C 在电机失能时接受 PID 调参，因此 `PID GET`、`PID SET` 和 `PID SAVE` 仅允许在控制器处于 `DISABLED` 时执行。`PID SET` 只临时修改单项参数，并自动读取设备参数进行回读校验；掉电后是否保留取决于是否执行 `PID SAVE ... CONFIRM`。F32C 的参数读取帧使用官方上位机约定的 `0xFF` 地址，PID 写入和保存仍使用电机地址 `0x02`。
-
-F32C 的 PID 写入值使用一基编码：线上正数 `N` 回读为 `N-1`，而 `0` 保持为 `0`。固件会自动补偿这一差异，对正数发送 `目标值+1`，网页和命令行仍使用实际期望值；例如输入 `PID SET SHOULDER SPEED KI 1` 时，线上发送 `2`，回读并校验为 `1`。
-
-典型响应：
-
-```text
-OK ENABLED
-OK MOVING X=200.0 Y=80.0 J1=-18.45 J2=92.37
-OK REACHED
-WARN SETTLED_WITH_ERROR
-STATUS READY X=200.1 Y=79.8 J1=-18.4 J2=92.3
-PID JOINT=SHOULDER SPEED_KP=10 SPEED_KI=9 POSITION_KP=50 POSITION_KI=5
-OK PID_APPLIED JOINT=SHOULDER FIELD=SPEED_KI VALUE=9
-OK PID_SAVED JOINT=SHOULDER
-ERR UNREACHABLE
-ERR JOINT_LIMIT
-ERR FEEDBACK_TIMEOUT
-ERR MOTION_TIMEOUT
-ERR MOTOR_IO
-ERR NOT_ENABLED
-ERR INVALID_COMMAND
-ERR PID_REQUIRES_DISABLED
-ERR PID_VERIFY_FAILED JOINT=SHOULDER FIELD=SPEED_KI EXPECTED=9 ACTUAL=0
-```
-
-## 软件模块
-
-- `f32c_motor`：F32C 协议组帧、BCC 校验、使能、模式、位置命令和反馈解析。
-- `arm_kinematics`：正运动学、逆运动学、工作空间检查和双解计算。
-- `arm_config`：连杆长度、关节限位、电机方向和零点参数。
-- `arm_motion`：逆解选择、双关节命令调度和到位判断。
-- `command_parser`：电脑串口文本命令解析与响应。
-- `arm_safety`：通信超时、运动超时、关节超限和急停状态。
-- `main`：硬件初始化、周期调度和系统状态机。
-
-## 工程与验证
-
-Keil 工程：
-
-```text
-firmware/MDK-ARM/ArmController.uvprojx
-```
-
-如果需要重新生成 Keil 工程文件：
-
-```powershell
-python tools/generate_keil_project.py
-```
-
-使用 STM32CubeIDE 1.17 自带 GCC 完整编译、链接并生成 `ELF/HEX/BIN`：
-
-```powershell
-pwsh -NoProfile -File tools/build_cubeide.ps1 -Configuration Release
-```
-
-默认输出目录为 `build/cubeide/Release/`。GNU 启动文件和 64 KB Flash、20 KB RAM 链接脚本位于 `firmware/STM32CubeIDE/`。
-
-通过 CubeIDE 自带 STM32 Programmer 和 ST-Link 烧录：
-
-```powershell
-pwsh -NoProfile -File tools/flash_stlink.ps1
-```
-
-运行全部主机单元测试：
-
-```powershell
-pwsh -NoProfile -File tools/run_host_tests.ps1
-```
-
-使用 ARM GNU Toolchain 编译检查全部固件 C 源文件：
-
-```powershell
-pwsh -NoProfile -File tools/check_firmware_compile.ps1
-```
-
-主机测试覆盖协议帧、BCC、正逆运动学、命令解析、控制状态机、零位流程和反馈超时。ARM 对象编译检查不能替代完整链接和实机测试；`build_cubeide.ps1` 会执行完整固件链接并报告 Flash/RAM 占用。
-
-运行 Web 控制台单元测试和本地服务器冒烟测试：
-
-```powershell
-pwsh -NoProfile -File tools/run_web_tests.ps1
-```
-
-该入口会依次运行 PowerShell 状态模块测试、本地 HTTP 冒烟测试和全部 Node.js 页面测试。
-
-## Web 串口控制台
-
-### 环境要求
+### 前置条件
 
 - Windows 10/11；
-- 桌面版 Google Chrome 或 Microsoft Edge；
-- CH340 已连接 STM32 的 USART1，当前设备通常为 `COM11`；
-- 串口未被 STM32CubeIDE、串口助手或其他程序占用。
+- STM32CubeIDE 1.17（默认路径：`C:\ST\STM32CubeIDE_1.17.0\STM32CubeIDE`）；
+- ST-Link（烧录时）；
+- Node.js（网页测试和本地页面服务）；
+- Chrome 或 Edge（Web Serial 或 Web Bluetooth）。
 
-### 一键启动
+### 构建固件
 
-双击仓库根目录的 `start_ui.bat`。脚本会启动本地页面 `http://localhost:8765` 并打开默认浏览器。最小化的 `Arm UI Server` PowerShell 窗口是本地服务进程，关闭该窗口即可停止页面服务。
+```powershell
+pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release
+```
 
-进入页面后：
+构建产物位于 `build\cubeide\Release\`：
 
-1. 点击“连接串口”；
-2. 在浏览器弹窗中选择 CH340 对应端口；
-3. 确认页面收到 `STATUS`，再点击“使能”；
-4. 在第一、第二象限工作区点击目标点，检查目标旁浮动面板中的坐标和预计关节姿态；点击点轻微超出最大半径时会自动吸附到 `303.88 mm` 圆周；
-5. 点击浮动面板中的“确认前往”后才会发送 `GOTO X Y`；
-6. 测试结束点击“失能”。
+```text
+ArmController.elf
+ArmController.hex
+ArmController.bin
+```
 
-### 隐藏调试桥
+### ST-Link 烧录
 
-一键启动服务会在 `build/arm-debug-session.json` 写入仅供本机使用的随机调试令牌。页面连接串口后，可以在仓库根目录使用以下命令复用页面已经打开的串口：
+确认 ST-Link 已连接、目标板供电正常后执行：
+
+```powershell
+pwsh -NoProfile -File tools\flash_stlink.ps1
+```
+
+脚本会通过 STM32CubeProgrammer 执行 SWD 写入、校验和复位。
+
+### 自动化验证
+
+```powershell
+pwsh -NoProfile -File tools\run_host_tests.ps1
+pwsh -NoProfile -File tools\run_web_tests.ps1
+pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release
+```
+
+## 网页控制台
+
+双击根目录的 `start_ui.bat`，浏览器会打开 `http://localhost:8765`。
+
+使用流程：
+
+1. 使用 USB 方式时关闭其他占用 CH340 串口的程序；使用蓝牙方式时确认 DX-BT24 已接入 `PA9/PA10`，并且没有被其他设备连接；
+2. 点击“连接 USB 串口”选择 `PA9/PA10` 的 CH340 端口，或点击“连接蓝牙 BT24”并在系统弹窗中选择模块；
+3. 确认页面出现 `STATUS ...`，并在机械臂失能、人工摆直后完成零位标定；
+4. 点击“使能”，等待 `OK ENABLED`；
+5. 在工作空间点击目标点，检查浮动面板中的坐标和预计关节角，再点击“确认前往”；
+6. 结束运动后点击“失能”；需要时使用“整体升降”或“末端电磁铁”卡片。
+
+页面不显示调试接口。页面已连接串口时，可由本机 PowerShell 将单行命令交给页面串口队列，避免抢占 COM 口：
 
 ```powershell
 tools\arm_debug.ps1 -State
 tools\arm_debug.ps1 -Command 'STATUS'
 tools\arm_debug.ps1 -Command 'DISABLE'
-tools\arm_debug.ps1 -Command 'PID GET SHOULDER' -WaitSeconds 3
 tools\arm_debug.ps1 -Events -After 0
 ```
 
-调试助手不会再次使用 `System.IO.Ports.SerialPort` 打开 `COM11`，而是把命令交给页面现有的 `SerialSession` 队列，因此不会与 Web Serial 抢占同一个接口。页面必须已经运行并连接串口，命令模式会在页面离线或串口未连接时拒绝执行。
+该调试桥只监听 `localhost`，启动时使用随机令牌保护；执行 `GOTO`、`ZERO`、`PID SAVE` 等动作命令前仍需自行确认机械安全。
 
-接口允许全部固件单行命令，包括 `ENABLE`、`GOTO`、`ZERO` 和 `PID SAVE`，不会建立命令白名单；执行运动、标定和永久保存命令前仍需自行确认机械安全。调试 API 不在页面 UI 中显示，只监听 `localhost`，受每次启动生成的随机令牌保护。
+## 主机串口协议
 
-左侧“电机 PID 调参”卡片支持肩部/肘部参数读取和四项参数的单独临时应用。固件会在每次临时应用后自动读取参数并校验；“保存到设备”会弹出二次确认，并发送带 `CONFIRM` 的持久化命令。调参按钮仅在串口状态新鲜、无故障且控制器为 `DISABLED` 时可用。
+本节描述电脑/网页与 STM32 的**文本协议**，不是 F32C 的内部二进制电机协议。
 
-页面会以 STM32 返回的 `J1/J2/X/Y` 绘制实际姿态。标定完成且电机保持失能时，固件仍会读取角度，因此人工转动机械臂也会实时更新实线姿态。红色虚线只表示待确认目标，不代表电机已经到达。连接中断、状态过期、控制器运动中或 `FAULT != 0` 时，页面会禁止发送新的目标。
+### 传输约定
 
-若两个关节未进入 `±1°` 精确范围，但均进入 `±3°` 并连续稳定 `500 ms`，固件保持使能并返回 `WARN SETTLED_WITH_ERROR`。页面会显示黄色提示，实际位置始终以实线和实时坐标为准。误差超过 `3°` 且运动超过 `10 s` 时仍触发 `ERR MOTION_TIMEOUT` 并失能两个电机。
+| 项目 | 约定 |
+| --- | --- |
+| 物理接口 | USART1：`PA9` TX、`PA10` RX；电脑可经 USB-TTL / CH340 直连，也可经 DX-BT24 的 BLE 透明串口连接 |
+| 串口格式 | `115200 8N1`，无硬件流控 |
+| 编码 | ASCII 文本 |
+| 命令结束符 | `LF`、`CR` 或 `CRLF` |
+| 大小写 | 不敏感；例如 `status` 和 `STATUS` 等效 |
+| 空白符 | 命令词之间可使用一个或多个空格 |
+| 回复结束符 | `CRLF` |
+| 命令模型 | 一行一条命令；部分操作会先返回“进行中”行，随后异步返回最终状态或错误 |
 
-“零位标定”会把当前伸直姿态定义为机械零位，不是自动回到零位。标定必须在电机失能时进行：保持 `DISABLED`，人工摆正并确认周围安全，再依次执行“准备标定”和“确认标定”。标定完成后仍保持失能，需要手动点击“使能”。
+### 命令一览
 
-网页中的 STOP 是软件急停，不能替代电机电源侧的物理断电装置。首次测试必须保持空载，并确保能够立即切断电机电源。
+| 命令 | 前置条件 | 行为与主要回复 |
+| --- | --- | --- |
+| `ENABLE` | `DISABLED` | 使能两个电机，回复 `OK ENABLING`；收到两路反馈后回复 `OK ENABLED`。 |
+| `DISABLE` | 任意 | 失能两个关节、停止升降并保存升降目标，回复 `OK DISABLED`。不会释放电磁铁。 |
+| `STOP` | 任意 | 软件急停：失能两个关节、停止升降并保存升降目标，回复 `OK STOPPED`。不会释放电磁铁。 |
+| `STATUS` | 任意 | 返回机械臂状态行。 |
+| `GOTO <X_MM> <Y_MM>` | `READY` | 计算逆解并发送双关节目标；先返回 `OK MOVING ...`，随后返回 `OK REACHED`、`WARN SETTLED_WITH_ERROR` 或错误。 |
+| `ZERO PREPARE` | `DISABLED` | 打开 10 秒零位确认窗口，回复 `OK ZERO_PENDING`。 |
+| `ZERO CONFIRM` | `ZERO_PENDING` 且未超时 | 将当前姿态设为两关节零位并清除多圈累计角，回复 `OK ZEROED`；完成后保持失能。 |
+| `PID GET <SHOULDER\|ELBOW>` | `DISABLED` | 读取电机 PID，先回复 `OK PID_READING ...`，随后返回 `PID ...` 参数行。 |
+| `PID SET <JOINT> <SPEED\|POSITION> <KP\|KI> <0..255>` | `DISABLED` | 临时写入一项 PID 并自动回读校验；先回复 `OK PID_VERIFYING ...`，再返回 `PID ...` 或校验错误。 |
+| `PID SAVE <SHOULDER\|ELBOW> CONFIRM` | `DISABLED` | 将当前电机 PID 保存到电机非易失存储，回复 `OK PID_SAVED ...`。 |
+| `LIFT UP` | 任意 | 开始升降舵机上行，并立即返回升降状态行。 |
+| `LIFT DOWN` | 任意 | 开始升降舵机下行，并立即返回升降状态行。 |
+| `LIFT STOP` | 任意 | 停止升降舵机运动、保持当前位置并保存目标，返回升降状态行。 |
+| `LIFT STATUS` | 任意 | 查询升降舵机目标、PWM 输出和记录高度。 |
+| `LIFT HEIGHT <MM>` | `MM ≥ 0` | 仅记录网页输入的目标高度占位值；当前未建立“高度 mm → 舵机角度”的机械标定。 |
+| `MAGNET ON` | 任意 | 令 `PB5=1`，电磁铁吸附，返回电磁铁状态行。 |
+| `MAGNET OFF` | 任意 | 令 `PB5=0`，电磁铁释放，返回电磁铁状态行。 |
+| `MAGNET STATUS` | 任意 | 查询电磁铁状态。 |
+| `HELP` | 任意 | 返回固件支持的命令简表。 |
 
-## 首次操作
+`<JOINT>` 只能为 `SHOULDER` 或 `ELBOW`。`<X_MM>`、`<Y_MM>` 和 `<MM>` 必须是有限浮点数；PID 值必须是 `0～255` 的整数。
 
-1. 运行 `tools/build_cubeide.ps1` 编译固件，再运行 `tools/flash_stlink.ps1` 通过 SWD 烧录；也可以使用 Keil 工程。
-2. 电脑串口连接 USART1，设置为 `115200 8N1`。
-3. 上电后确认收到 `ARM READY DISABLED`。
-4. 保持失能，人工将两段连杆沿 `+X` 方向伸直，发送 `ZERO PREPARE`，然后在 10 秒内发送 `ZERO CONFIRM`。
-5. 收到 `OK ZEROED` 后发送 `ENABLE`，等待 `OK ENABLED`，再用 `STATUS` 确认 `J1/J2` 接近 `0.0°`。
-6. 先执行 `GOTO 280 0`，再逐步扩大运动范围。
-7. 任何异常立即发送 `STOP`，必要时直接切断电机电源。
+### 状态与成功回复
 
-## 默认控制参数
+| 回复 | 含义 |
+| --- | --- |
+| `ARM READY DISABLED` | 固件启动完成，机械臂默认失能。 |
+| `STATUS <STATE> X=<...> Y=<...> J1=<...> J2=<...> FAULT=<N>` | 机械臂实时状态。`STATE` 为 `DISABLED`、`ENABLING`、`READY`、`MOVING`、`ZERO_PENDING` 或 `FAULT`；`FAULT=0` 表示当前无故障。坐标单位 mm，角度单位 °。 |
+| `OK ENABLING` / `OK ENABLED` | 已开始使能 / 两路角度反馈就绪并完成使能。 |
+| `OK MOVING X=<...> Y=<...> J1=<...> J2=<...>` | 已接受目标并开始运动；其中关节角是本次规划结果。 |
+| `OK REACHED` | 两关节均进入 `±1°` 容差。 |
+| `WARN SETTLED_WITH_ERROR` | 两关节均在 `±3°` 内持续稳定，但未达到 `±1°`；页面应以实时状态为准。 |
+| `OK ZERO_PENDING` / `OK ZEROED` | 零位确认窗口已打开 / 零位已写入。 |
+| `PID JOINT=<JOINT> SPEED_KP=<N> SPEED_KI=<N> POSITION_KP=<N> POSITION_KI=<N>` | F32C PID 参数读取或回读结果。 |
+| `OK PID_APPLIED JOINT=<...> FIELD=<...> VALUE=<N>` | PID 单项临时写入且回读校验成功。 |
+| `OK PID_SAVED JOINT=<...>` | PID 已保存到对应 F32C。 |
+| `LIFT STATUS MOTION=<UP\|DOWN\|STOPPED> ACTIVE=<0\|1> PULSE_US=<N> TARGET_DEG=<N> HEIGHT_MM=<N\|NA>` | 升降状态。`ACTIVE=1` 表示 PWM 正在输出，`MOTION=STOPPED` 且 `ACTIVE=1` 表示舵机保持当前位置。 |
+| `MAGNET STATUS ACTIVE=<0\|1>` | 电磁铁状态；`1` 为 `PB5` 高电平吸附，`0` 为低电平释放。 |
 
-- F32C 多圈位置模式，启用内部 T 型轨迹规划。
-- 默认关节速度：`5 RPM`，约为 `30°/s`。
-- 控制与反馈调度周期：`10 ms`。
-- 单路电机反馈超时：`200 ms`。
-- 单次运动超时：`10 s`。
-- 关节到位容差：`1.0°`。
-- 稳态误差完成范围：`3.0°`，连续稳定时间 `500 ms`。
-- 失能状态角度轮询周期：`100 ms`，失能时缺少反馈不会进入故障。
-- 网页最大半径吸附范围：理论圆周外 `20 mm`。
-- 协议目标角度精度：`0.1°`。
+### 错误回复与处理
 
-## 安全约束
+| 错误 | 含义与建议 |
+| --- | --- |
+| `ERR NOT_ENABLED` | 在未到 `READY` 状态时发送了 `GOTO`；先执行 `ENABLE` 并等待 `OK ENABLED`。 |
+| `ERR BUSY` | 当前已经在执行运动；等待 `OK REACHED` / `WARN ...`，或使用 `STOP`。 |
+| `ERR UNREACHABLE` | 坐标超出两连杆最大/最小半径。 |
+| `ERR JOINT_LIMIT` | 坐标虽有逆解，但超过当前肩/肘关节限位。 |
+| `ERR FEEDBACK_TIMEOUT` | 任一电机连续约 200 ms 没有有效角度反馈；固件会同时失能两个电机。检查电机电源、TX/RX、公共地和线束。 |
+| `ERR MOTION_TIMEOUT` | 目标在 10 s 内未进入允许完成范围；检查负载、PID、机械干涉和目标是否过于接近限位。 |
+| `ERR MOTOR_IO` | 电机命令发送或控制链路失败。检查供电、串口连接和电机状态。 |
+| `ERR PID_REQUIRES_DISABLED` | PID 读取、写入或保存必须在机械臂失能时执行。 |
+| `ERR PID_BUSY` | 上一次 PID 通信尚未完成；等待返回后再操作。 |
+| `ERR PID_VERIFY_FAILED JOINT=<...> FIELD=<...> EXPECTED=<N> ACTUAL=<N>` | PID 回读值与期望值不一致；不要保存参数，先检查电机通信与电机实际参数。 |
+| `ERR LIFT_INVALID_HEIGHT` | `LIFT HEIGHT` 参数不是非负有限数字。 |
+| `ERR INVALID_COMMAND` | 命令语法不符合本协议。 |
 
-- 系统上电默认失能，收到 `ENABLE` 后才能运动。
-- 坐标不可达、逆解无效或关节超限时不发送位置命令。
-- 任一电机通信超时，或关节误差超过 `3°` 并持续到运动超时后，同时失能两个关节。
-- 运动期间收到新的 `GOTO` 时返回 `ERR BUSY`。
-- `STOP` 和 `DISABLE` 立即终止当前任务并失能两个电机。
-- 零位标定仅允许在机械臂静止且系统空闲时执行，并同时设置单圈零点、清零多圈累计转角。
+### PID 编码说明
+
+F32C 正数 PID 写入采用一基编码：固件在线上写入正数 `N+1`，电机回读后为用户期望的 `N`；`0` 保持为 `0`。因此网页、文本命令和 `PID ...` 回读行始终使用实际 PID 值，无需手工加一。
+
+## 首次启机与零位标定
+
+1. 检查供电、共地、TX/RX 交叉和机械限位，首次测试移除末端负载；
+2. 构建并烧录固件；
+3. 打开网页，连接 CH340，确认启动行 `ARM READY DISABLED`；
+4. 保持失能，人工将两段连杆沿 `+X` 方向摆直；
+5. 发送 `ZERO PREPARE`，在 10 秒内发送 `ZERO CONFIRM`；
+6. 收到 `OK ZEROED` 后，发送 `ENABLE` 并等待 `OK ENABLED`；
+7. 用小范围、低风险目标开始测试，再逐步扩大工作空间；
+8. 结束后发送 `DISABLE`；出现异常时优先物理断电。
+
+## 故障排查
+
+### 肩部经过特定姿态后 `J1` 不再更新
+
+这通常不是逆解问题，而是肩部反馈链路在该姿态下接触不良。系统会在约 200 ms 未收到有效反馈后报告 `ERR FEEDBACK_TIMEOUT` 并同时失能，属于预期保护行为。
+
+在断电条件下重点检查：
+
+1. 肩部 F32C 的 **TX（针 1）→ STM32 `PA3`** 回传线；
+2. 肩部接口 GND 和所有设备公共地；
+3. 线束经过第一、第二象限交界时是否被拉紧、夹住或折弯；
+4. 电机供电插头是否在该姿态受力、指示灯是否异常。
+
+不要先把反馈超时简单调大，否则会掩盖失去角度反馈后的安全风险。
+
+## 目录说明
+
+| 路径 | 内容 |
+| --- | --- |
+| `firmware/App` | 运动学、控制状态机、命令解析、PID、升降与持久化逻辑 |
+| `firmware/BSP` | USART、F32C 串口、ST-Link 目标硬件、舵机、Flash 和电磁铁 BSP |
+| `firmware/Core` | `main`、中断和 STM32 启动文件 |
+| `web` | Web Serial / Web Bluetooth 控制台、工作空间绘制和本机调试桥客户端 |
+| `tools` | 构建、烧录、测试和网页服务脚本 |
+| `tests` | C 主机单元测试和网页测试 |
+| `docs/expansion-board-pinout.md` | 扩展板引脚、连接器和布线建议 |
+| `docs/bringup-checklist.md` | 实机上电与验收检查清单 |
 
 ## 电机资料
 
-F32C 厂商资料位于本机目录 `E:\无刷电机`，主要包括：
-
-- F32C 电机与二自由度云台使用手册；
-- STM32F103 速度闭环和位置闭环例程；
-- 串口控制协议与上位机工具；
-- 电机固件、原理图和三维模型。
-
-厂商资料不纳入本仓库版本控制，本项目只维护机械臂控制代码、配置和文档。
-
-## 已实现顺序
-
-1. 移植并验证单路 F32C 位置控制协议。
-2. 建立 USART2、USART3 独立电机驱动实例。
-3. 实现正逆运动学及桌面测试。
-4. 实现电脑命令解析和系统状态机。
-5. 加入关节限位、通信超时和双电机联动停机。
-6. 完成零位标定与空载实机验收。
-
-## 使用提醒
-
-首次上电调试时应拆除末端工具、降低电机速度并预留急停操作。执行零位标定前，必须确认两段连杆已沿 `+X` 方向伸直，且运动范围内没有人员或障碍物。
+F32C 厂商资料位于本机目录 `E:\无刷电机`，包括电机手册、串口协议、上位机、STM32 例程、原理图和三维模型。该目录不纳入本仓库版本控制。

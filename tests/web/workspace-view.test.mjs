@@ -73,6 +73,14 @@ test('workspace view renders actual and preview poses independently', () => {
   try {
     const svg = new FakeElement('svg');
     const view = new WorkspaceView(svg);
+    assert.equal(view.reachableBoundary.name, 'path');
+    assert.equal(view.reachableBoundary.getAttribute('fill'), 'none');
+    assert.match(view.reachableBoundary.getAttribute('stroke-dasharray'), /\d/);
+    const initialBoundary = view.reachableBoundary.getAttribute('d');
+    assert.match(initialBoundary, /M/);
+    svg.viewBox.baseVal.width = 800;
+    view.resize();
+    assert.notEqual(view.reachableBoundary.getAttribute('d'), initialBoundary);
     assert.equal(view.actualA.getAttribute('hidden'), '');
     assert.equal(view.elbow.getAttribute('hidden'), '');
     assert.equal(view.end.getAttribute('hidden'), '');

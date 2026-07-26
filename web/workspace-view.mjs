@@ -53,6 +53,46 @@ export function sampleReachablePoints(
   return points;
 }
 
+function sampleReachableBoundary(stepDeg = 1) {
+  const angleStepDeg = stepDeg / 2;
+  const extremaByAngle = new Map();
+
+  for (const point of sampleReachablePoints(stepDeg)) {
+    const angleDeg = Math.atan2(point.y, point.x) * 180 / Math.PI;
+    const angleKey = Math.round(angleDeg / angleStepDeg) * angleStepDeg;
+    const radius = Math.hypot(point.x, point.y);
+    const extrema = extremaByAngle.get(angleKey);
+
+    if (extrema) {
+      if (radius < extrema.inner.radius) extrema.inner = { point, radius };
+      if (radius > extrema.outer.radius) extrema.outer = { point, radius };
+    }
+    else {
+      extremaByAngle.set(angleKey, {
+        inner: { point, radius },
+        outer: { point, radius },
+      });
+    }
+  }
+
+  const slices = [...extremaByAngle.entries()]
+    .filter(([angleDeg]) => angleDeg >= -0.001 && angleDeg <= 180.001)
+    .sort(([left], [right]) => left - right)
+    .map(([, extrema]) => extrema);
+
+  return {
+    inner: slices.map(({ inner }) => inner.point),
+    outer: slices.map(({ outer }) => outer.point),
+  };
+}
+
+function pathForPoints(points, viewport) {
+  return points.map((point, index) => {
+    const screen = worldToScreen(point, viewport);
+    return (index === 0 ? 'M' : 'L') + screen.x.toFixed(1) + ' ' + screen.y.toFixed(1);
+  }).join(' ');
+}
+
 export class WorkspaceView {
   constructor(svgElement) {
     this.svg = svgElement;
@@ -76,6 +116,14 @@ export class WorkspaceView {
       stroke: '#70aa95',
       'stroke-width': 2.5,
       opacity: 0.34,
+    });
+    this.reachableBoundary = this.make('path', {
+      fill: 'none',
+      stroke: '#4e7895',
+      'stroke-width': 1.8,
+      'stroke-dasharray': '7 5',
+      opacity: 0.85,
+      'pointer-events': 'none',
     });
     this.actualA = this.make('line', {
       stroke: '#f0a23b',
@@ -192,6 +240,16 @@ export class WorkspaceView {
       return `M${screen.x.toFixed(1)} ${screen.y.toFixed(1)}h.1`;
     }).join(' ');
     this.reachable.setAttribute('d', path);
+
+    const boundary = sampleReachableBoundary();
+    const leftEdge = [boundary.outer.at(-1), boundary.inner.at(-1)];
+    const rightEdge = [boundary.outer[0], boundary.inner[0]];
+    this.reachableBoundary.setAttribute('d', [
+      pathForPoints(boundary.outer, this.viewport),
+      pathForPoints(boundary.inner, this.viewport),
+      pathForPoints(leftEdge, this.viewport),
+      pathForPoints(rightEdge, this.viewport),
+    ].join(' '));
   }
 
   eventToWorld(event) {

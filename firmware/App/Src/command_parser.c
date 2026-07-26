@@ -119,6 +119,7 @@ bool command_parse(const char *line, arm_command_t *command)
     command->joint = ARM_COMMAND_JOINT_SHOULDER;
     command->pid_field = ARM_COMMAND_PID_SPEED_KP;
     command->pid_value = 0u;
+    command->lift_height_mm = 0.0f;
 
     if (token_count == 1u && strcmp(tokens[0], "ENABLE") == 0) {
         command->type = ARM_COMMAND_ENABLE;
@@ -160,6 +161,39 @@ bool command_parse(const char *line, arm_command_t *command)
              parse_joint(tokens[2], &command->joint) &&
              strcmp(tokens[3], "CONFIRM") == 0) {
         command->type = ARM_COMMAND_PID_SAVE;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "LIFT") == 0 &&
+             strcmp(tokens[1], "UP") == 0) {
+        command->type = ARM_COMMAND_LIFT_UP;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "LIFT") == 0 &&
+             strcmp(tokens[1], "DOWN") == 0) {
+        command->type = ARM_COMMAND_LIFT_DOWN;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "LIFT") == 0 &&
+             strcmp(tokens[1], "STOP") == 0) {
+        command->type = ARM_COMMAND_LIFT_STOP;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "LIFT") == 0 &&
+             strcmp(tokens[1], "STATUS") == 0) {
+        command->type = ARM_COMMAND_LIFT_STATUS;
+    }
+    else if (token_count == 3u && strcmp(tokens[0], "LIFT") == 0 &&
+             strcmp(tokens[1], "HEIGHT") == 0 &&
+             parse_finite_float(tokens[2], &command->lift_height_mm)) {
+        command->type = ARM_COMMAND_LIFT_HEIGHT;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "MAGNET") == 0 &&
+             strcmp(tokens[1], "ON") == 0) {
+        command->type = ARM_COMMAND_MAGNET_ON;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "MAGNET") == 0 &&
+             strcmp(tokens[1], "OFF") == 0) {
+        command->type = ARM_COMMAND_MAGNET_OFF;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "MAGNET") == 0 &&
+             strcmp(tokens[1], "STATUS") == 0) {
+        command->type = ARM_COMMAND_MAGNET_STATUS;
     }
     else if (token_count == 3u && strcmp(tokens[0], "GOTO") == 0 &&
              parse_finite_float(tokens[1], &command->x_mm) &&

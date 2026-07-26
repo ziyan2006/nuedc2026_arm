@@ -73,3 +73,14 @@ test('PID parameter lines expose both loop gains and joint', () => {
     },
   );
 });
+
+test('magnet status exposes whether the coil driver is active', () => {
+  assert.deepEqual(
+    parseFirmwareLine('MAGNET STATUS ACTIVE=1'),
+    { kind: 'magnet-status', active: true },
+  );
+  assert.deepEqual(
+    parseFirmwareLine('MAGNET STATUS ACTIVE=0'),
+    { kind: 'magnet-status', active: false },
+  );
+});

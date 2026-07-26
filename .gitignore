@@ -31,6 +31,12 @@ __pycache__/
 
 # Superpowers visual brainstorming artifacts
 .superpowers/
+docs/superpowers/
+
+# Local development indexes and browser-test artifacts
+.codegraph/
+.playwright-cli/
+output/
 
 # Operating system files
 .DS_Store

@@ -18,6 +18,16 @@ export function createControlState() {
       SHOULDER: null,
       ELBOW: null,
     },
+    lift: {
+      motion: 'STOPPED',
+      active: false,
+      pulseUs: null,
+      targetDeg: null,
+      heightMm: null,
+    },
+    magnet: {
+      active: null,
+    },
   };
 }
 
@@ -67,6 +77,26 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
           positionKi: event.positionKi,
         },
       },
+    };
+  }
+
+  if (event.kind === 'lift-status') {
+    return {
+      ...state,
+      lift: {
+        motion: event.motion,
+        active: event.active,
+        pulseUs: event.pulseUs,
+        targetDeg: event.targetDeg,
+        heightMm: event.heightMm,
+      },
+    };
+  }
+
+  if (event.kind === 'magnet-status') {
+    return {
+      ...state,
+      magnet: { active: event.active },
     };
   }
 

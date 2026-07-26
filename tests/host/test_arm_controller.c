@@ -116,8 +116,8 @@ int main(void)
     ASSERT_EQ_INT(ARM_RESULT_OK,
                   arm_controller_goto(&controller, 151.94f, 151.94f, 20u));
     ASSERT_EQ_INT(ARM_STATE_MOVING, arm_controller_state(&controller));
-    ASSERT_EQ_INT(1, shoulder.position_count);
-    ASSERT_EQ_INT(1, elbow.position_count);
+    ASSERT_EQ_INT(2, shoulder.position_count);
+    ASSERT_EQ_INT(2, elbow.position_count);
     ASSERT_EQ_INT(ARM_RESULT_BUSY,
                   arm_controller_goto(&controller, 200.0f, 0.0f, 30u));
 
@@ -289,6 +289,28 @@ int main(void)
                       arm_controller_state(&hold_controller));
         ASSERT_TRUE(hold_shoulder.position_count > position_count_after_reached);
         ASSERT_TRUE(hold_shoulder.last_position_tenths > 0);
+    }
+    {
+        arm_controller_t enable_hold_controller;
+        fake_motor_t enable_hold_shoulder = {0};
+        fake_motor_t enable_hold_elbow = {0};
+
+        arm_controller_init(&enable_hold_controller,
+                            make_port(&enable_hold_shoulder),
+                            make_port(&enable_hold_elbow), 0u);
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_enable(&enable_hold_controller, 0u));
+        arm_controller_on_angle(&enable_hold_controller,
+                                ARM_JOINT_SHOULDER, 12.3f, 10u);
+        arm_controller_on_angle(&enable_hold_controller,
+                                ARM_JOINT_ELBOW, -45.6f, 10u);
+        arm_controller_tick(&enable_hold_controller, 10u);
+        ASSERT_EQ_INT(ARM_STATE_READY,
+                      arm_controller_state(&enable_hold_controller));
+        ASSERT_EQ_INT(1, enable_hold_shoulder.position_count);
+        ASSERT_EQ_INT(1, enable_hold_elbow.position_count);
+        ASSERT_EQ_INT(123, enable_hold_shoulder.last_position_tenths);
+        ASSERT_EQ_INT(-456, enable_hold_elbow.last_position_tenths);
     }
     return 0;
 }

@@ -19,10 +19,11 @@
     <aside class="panel control-panel">
       <section>
         <div class="section-heading">
-          <h2>串口连接</h2>
-          <span>115200 8N1</span>
+          <h2>连接方式</h2>
+          <span>USB 115200 / BLE</span>
         </div>
-        <button id="connectButton" class="primary">连接串口</button>
+        <button id="connectButton" class="primary">连接 USB 串口</button>
+        <button id="bluetoothConnectButton" class="primary">连接蓝牙 BT24</button>
         <button id="disconnectButton" disabled>断开连接</button>
       </section>
 
@@ -40,6 +41,36 @@
         <button id="zeroPrepareButton" disabled>准备标定</button>
         <button id="zeroConfirmButton" class="warning" disabled>确认标定</button>
         <span id="zeroCountdown" class="countdown" aria-live="polite"></span>
+      </section>
+
+      <section class="lift-section">
+        <div class="section-heading">
+          <h2>整体升降</h2>
+          <span>PA0 · 270°</span>
+        </div>
+        <p class="warning-copy">目标高度尚未标定，仅记录数值。按住按钮时舵机平滑移动，松开后保持当前位置。</p>
+        <label class="lift-height-label" for="liftHeightInput">
+          目标高度（mm）
+          <input id="liftHeightInput" type="number" min="0" max="10000" step="0.1" inputmode="decimal" placeholder="未标定" disabled>
+        </label>
+        <div class="lift-hold-actions">
+          <button id="liftUpButton" class="success" disabled>按住上升 ▲</button>
+          <button id="liftDownButton" disabled>按住下降 ▼</button>
+        </div>
+        <output id="liftStatus" class="lift-status" aria-live="polite">未读取升降状态</output>
+      </section>
+
+      <section class="magnet-section">
+        <div class="section-heading">
+          <h2>末端电磁铁</h2>
+          <span>PB5 · 默认关闭</span>
+        </div>
+        <p class="warning-copy">仅控制 PB5 的 MOSFET 驱动信号。紧急停止和机械臂失能不会自动释放工件。</p>
+        <div class="magnet-actions">
+          <button id="magnetOnButton" class="success" disabled>吸附 ON</button>
+          <button id="magnetOffButton" disabled>释放 OFF</button>
+        </div>
+        <output id="magnetStatus" class="magnet-status" aria-live="polite">未读取电磁铁状态</output>
       </section>
 
       <section class="pid-section">

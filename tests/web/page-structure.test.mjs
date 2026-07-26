@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 const requiredIds = [
   'connectionBadge',
   'connectButton',
+  'bluetoothConnectButton',
   'disconnectButton',
   'enableButton',
   'disableButton',
@@ -25,6 +26,13 @@ const requiredIds = [
   'pidPositionKiApplyButton',
   'pidSaveButton',
   'pidStatus',
+  'liftHeightInput',
+  'liftUpButton',
+  'liftDownButton',
+  'liftStatus',
+  'magnetOnButton',
+  'magnetOffButton',
+  'magnetStatus',
   'workspace',
   'workspaceStage',
   'targetPopover',
@@ -82,8 +90,9 @@ test('application source includes all safety commands and lifecycle hooks', asyn
   ].join('\n');
   for (const marker of [
     'ENABLE', 'DISABLE', 'STOP', 'STATUS', 'ZERO PREPARE', 'ZERO CONFIRM',
-    'PID GET', 'PID SET', 'PID SAVE', 'window.confirm',
-    'visibilitychange', 'beforeunload', 'navigator.serial.getPorts',
+    'PID GET', 'PID SET', 'PID SAVE', 'LIFT UP', 'LIFT DOWN', 'LIFT STOP',
+    'LIFT HEIGHT', 'MAGNET ON', 'MAGNET OFF', 'MAGNET STATUS', 'pointerdown', 'pointerup', 'pointercancel', 'window.confirm',
+    'visibilitychange', 'beforeunload', 'navigator.serial.getPorts', 'navigator.bluetooth',
   ]) {
     assert.ok(source.includes(marker), `missing app marker: ${marker}`);
   }

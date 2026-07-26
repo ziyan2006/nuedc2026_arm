@@ -78,6 +78,30 @@ export function parseFirmwareLine(line) {
     };
   }
 
+  if (tokens[0] === 'LIFT' && tokens[1] === 'STATUS') {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
+    const pulseUs = Number(values.PULSE_US);
+    const targetDeg = Number(values.TARGET_DEG);
+    const heightMm = Number(values.HEIGHT_MM);
+    return {
+      kind: 'lift-status',
+      motion: values.MOTION ?? 'UNKNOWN',
+      active: values.ACTIVE === '1',
+      pulseUs: Number.isFinite(pulseUs) ? pulseUs : null,
+      targetDeg: Number.isFinite(targetDeg) ? targetDeg : null,
+      heightMm: Number.isFinite(heightMm) ? heightMm : null,
+    };
+  }
+
+  if (tokens[0] === 'MAGNET' && tokens[1] === 'STATUS') {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
+    return { kind: 'magnet-status', active: values.ACTIVE === '1' };
+  }
+
   if (tokens[0] === 'OK' && tokens[1] === 'MOVING') {
     return {
       kind: 'moving',

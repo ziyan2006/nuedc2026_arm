@@ -29,6 +29,7 @@ import {
   formatPidGet,
   formatPidSave,
   formatPidSet,
+  formatLiftHeight,
   formatGoto,
   getPollInterval,
   hasTelemetryMismatch,
@@ -66,6 +67,12 @@ test('PID command formatting matches firmware grammar', () => {
   assert.equal(formatPidSet('ELBOW', 'POSITION', 'KI', 7),
     'PID SET ELBOW POSITION KI 7');
   assert.equal(formatPidSave('SHOULDER'), 'PID SAVE SHOULDER CONFIRM');
+});
+
+test('lift-height formatting validates and preserves one decimal place', () => {
+  assert.equal(formatLiftHeight(42.54), 'LIFT HEIGHT 42.5');
+  assert.equal(formatLiftHeight(-1), null);
+  assert.equal(formatLiftHeight(Number.NaN), null);
 });
 
 test('telemetry mismatch compares joint-derived and reported endpoints', () => {

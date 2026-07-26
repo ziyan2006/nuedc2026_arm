@@ -335,6 +335,19 @@ void arm_controller_tick(arm_controller_t *controller, uint32_t now_ms)
     }
     if (controller->state == ARM_STATE_ENABLING) {
         if (controller->feedback_valid[0] && controller->feedback_valid[1]) {
+            for (index = 0u; index < 2u; ++index) {
+                const int32_t command_tenths =
+                    (int32_t)lroundf(controller->current_deg[index] * 10.0f);
+
+                controller->target_deg[index] = controller->current_deg[index];
+                controller->position_correction_deg[index] = 0.0f;
+                if (controller->motors[index].set_position == NULL ||
+                    !controller->motors[index].set_position(
+                        controller->motors[index].context, command_tenths)) {
+                    (void)enter_fault(controller, ARM_RESULT_MOTOR_IO);
+                    return;
+                }
+            }
             controller->state = ARM_STATE_READY;
         }
         else if (elapsed_exceeds(now_ms, controller->enable_started_ms,

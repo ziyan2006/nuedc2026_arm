@@ -16,6 +16,14 @@ typedef enum {
     ARM_COMMAND_PID_GET,
     ARM_COMMAND_PID_SET,
     ARM_COMMAND_PID_SAVE,
+    ARM_COMMAND_LIFT_UP,
+    ARM_COMMAND_LIFT_DOWN,
+    ARM_COMMAND_LIFT_STOP,
+    ARM_COMMAND_LIFT_STATUS,
+    ARM_COMMAND_LIFT_HEIGHT,
+    ARM_COMMAND_MAGNET_ON,
+    ARM_COMMAND_MAGNET_OFF,
+    ARM_COMMAND_MAGNET_STATUS,
     ARM_COMMAND_HELP
 } arm_command_type_t;
 
@@ -38,6 +46,7 @@ typedef struct {
     arm_command_joint_t joint;
     arm_command_pid_field_t pid_field;
     uint8_t pid_value;
+    float lift_height_mm;
 } arm_command_t;
 
 bool command_parse(const char *line, arm_command_t *command);

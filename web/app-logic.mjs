@@ -40,6 +40,14 @@ export function formatPidSave(joint) {
   return `PID SAVE ${joint} CONFIRM`;
 }
 
+export function formatLiftHeight(heightMm) {
+  const value = Number(heightMm);
+  if (!Number.isFinite(value) || value < 0 || value > 10000) {
+    return null;
+  }
+  return `LIFT HEIGHT ${value.toFixed(1)}`;
+}
+
 export function normalizeWorkspaceTarget(point) {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
     return { accepted: false, snapped: false, target: null, reason: 'UNREACHABLE' };

@@ -46,6 +46,23 @@ int main(void)
     ASSERT_TRUE(command_parse("PID SAVE SHOULDER CONFIRM", &command));
     ASSERT_EQ_INT(ARM_COMMAND_PID_SAVE, command.type);
     ASSERT_EQ_INT(ARM_COMMAND_JOINT_SHOULDER, command.joint);
+    ASSERT_TRUE(command_parse("LIFT UP", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_LIFT_UP, command.type);
+    ASSERT_TRUE(command_parse("lift down", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_LIFT_DOWN, command.type);
+    ASSERT_TRUE(command_parse("LIFT STOP", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_LIFT_STOP, command.type);
+    ASSERT_TRUE(command_parse("LIFT STATUS", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_LIFT_STATUS, command.type);
+    ASSERT_TRUE(command_parse("LIFT HEIGHT 42.5", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_LIFT_HEIGHT, command.type);
+    ASSERT_NEAR(42.5f, command.lift_height_mm, 0.001f);
+    ASSERT_TRUE(command_parse("MAGNET ON", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_MAGNET_ON, command.type);
+    ASSERT_TRUE(command_parse("magnet off", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_MAGNET_OFF, command.type);
+    ASSERT_TRUE(command_parse("MAGNET STATUS", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_MAGNET_STATUS, command.type);
 
     ASSERT_TRUE(!command_parse("GOTO 10", &command));
     ASSERT_TRUE(!command_parse("GOTO nan 20", &command));
@@ -55,6 +72,11 @@ int main(void)
     ASSERT_TRUE(!command_parse("PID SET SHOULDER SPEED KD 1", &command));
     ASSERT_TRUE(!command_parse("PID SAVE SHOULDER", &command));
     ASSERT_TRUE(!command_parse("PID GET WRIST", &command));
+    ASSERT_TRUE(!command_parse("LIFT", &command));
+    ASSERT_TRUE(!command_parse("LIFT HEIGHT nan", &command));
+    ASSERT_TRUE(!command_parse("LIFT SIDEWAYS", &command));
+    ASSERT_TRUE(!command_parse("MAGNET", &command));
+    ASSERT_TRUE(!command_parse("MAGNET TOGGLE", &command));
     ASSERT_TRUE(!command_parse("", &command));
     ASSERT_TRUE(!command_parse(NULL, &command));
     ASSERT_TRUE(!command_parse("STATUS", NULL));

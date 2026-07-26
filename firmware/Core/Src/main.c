@@ -5,10 +5,14 @@
 
 #include "arm_config.h"
 #include "arm_controller.h"
+#include "bsp_lift_servo.h"
+#include "bsp_lift_storage.h"
+#include "bsp_magnet.h"
 #include "bsp_serial.h"
 #include "bsp_time.h"
 #include "command_parser.h"
 #include "f32c_protocol.h"
+#include "lift_controller.h"
 #include "misc.h"
 #include "stm32f10x.h"
 
@@ -40,6 +44,10 @@ typedef struct {
 
 static arm_controller_t controller;
 static pid_pending_t pid_pending[2];
+static lift_controller_t lift_controller;
+static bool lift_height_set;
+static float lift_height_mm;
+static uint16_t lift_saved_pulse_us;
 
 static f32c_motor_context_t shoulder_motor = {
     BSP_MOTOR_SHOULDER, ARM_SHOULDER_MOTOR_ID,
@@ -87,6 +95,16 @@ static bool any_pid_operation_active(void)
 static bool pid_state_allowed(void)
 {
     return arm_controller_pid_tuning_allowed(&controller);
+}
+
+static void persist_lift_target(void)
+{
+    const uint16_t target_pulse_us = lift_controller.target_pulse_us;
+
+    if (target_pulse_us != lift_saved_pulse_us &&
+        bsp_lift_storage_save(target_pulse_us)) {
+        lift_saved_pulse_us = target_pulse_us;
+    }
 }
 
 static void refresh_feedback_deadlines(void)
@@ -268,6 +286,50 @@ static void write_status(void)
 static void report_result(arm_result_t result, const char *success)
 {
     bsp_pc_write(result == ARM_RESULT_OK ? success : result_error(result));
+}
+
+static const char *lift_motion_name(lift_motion_t motion)
+{
+    switch (motion) {
+    case LIFT_MOTION_UP:
+        return "UP";
+    case LIFT_MOTION_DOWN:
+        return "DOWN";
+    case LIFT_MOTION_STOPPED:
+    default:
+        return "STOPPED";
+    }
+}
+
+static void write_lift_status(void)
+{
+    char target_deg[20];
+    char height[20];
+    const char *height_value = "NA";
+    char response[RESPONSE_MAX];
+
+    format_tenths((int32_t)lift_controller_target_angle_tenths(&lift_controller),
+                  target_deg, sizeof(target_deg));
+    if (lift_height_set) {
+        format_tenths(to_tenths(lift_height_mm), height, sizeof(height));
+        height_value = height;
+    }
+    (void)snprintf(response, sizeof(response),
+                   "LIFT STATUS MOTION=%s ACTIVE=%u PULSE_US=%u TARGET_DEG=%s HEIGHT_MM=%s\r\n",
+                   lift_motion_name(lift_controller.motion),
+                   lift_controller.output_enabled ? 1u : 0u,
+                   (unsigned int)lift_controller.target_pulse_us,
+                   target_deg, height_value);
+    bsp_pc_write(response);
+}
+
+static void write_magnet_status(void)
+{
+    char response[RESPONSE_MAX];
+
+    (void)snprintf(response, sizeof(response), "MAGNET STATUS ACTIVE=%u\r\n",
+                   bsp_magnet_is_enabled() ? 1u : 0u);
+    bsp_pc_write(response);
 }
 
 static f32c_motor_context_t *command_motor(arm_command_joint_t joint)
@@ -520,9 +582,13 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
         report_result(arm_controller_enable(&controller, now_ms), "OK ENABLING\r\n");
         break;
     case ARM_COMMAND_DISABLE:
+        lift_controller_stop(&lift_controller, now_ms);
+        persist_lift_target();
         report_result(arm_controller_disable(&controller), "OK DISABLED\r\n");
         break;
     case ARM_COMMAND_STOP:
+        lift_controller_stop(&lift_controller, now_ms);
+        persist_lift_target();
         report_result(arm_controller_stop(&controller), "OK STOPPED\r\n");
         break;
     case ARM_COMMAND_GOTO:
@@ -625,11 +691,48 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
                        command_joint_name(command->joint));
         bsp_pc_write(response);
         break;
+    case ARM_COMMAND_LIFT_UP:
+        lift_controller_start(&lift_controller, LIFT_MOTION_UP, now_ms);
+        write_lift_status();
+        break;
+    case ARM_COMMAND_LIFT_DOWN:
+        lift_controller_start(&lift_controller, LIFT_MOTION_DOWN, now_ms);
+        write_lift_status();
+        break;
+    case ARM_COMMAND_LIFT_STOP:
+        lift_controller_stop(&lift_controller, now_ms);
+        persist_lift_target();
+        write_lift_status();
+        break;
+    case ARM_COMMAND_LIFT_STATUS:
+        write_lift_status();
+        break;
+    case ARM_COMMAND_LIFT_HEIGHT:
+        if (command->lift_height_mm < 0.0f) {
+            bsp_pc_write("ERR LIFT_INVALID_HEIGHT\r\n");
+            break;
+        }
+        lift_height_mm = command->lift_height_mm;
+        lift_height_set = true;
+        write_lift_status();
+        break;
+    case ARM_COMMAND_MAGNET_ON:
+        bsp_magnet_set(true);
+        write_magnet_status();
+        break;
+    case ARM_COMMAND_MAGNET_OFF:
+        bsp_magnet_set(false);
+        write_magnet_status();
+        break;
+    case ARM_COMMAND_MAGNET_STATUS:
+        write_magnet_status();
+        break;
     case ARM_COMMAND_HELP:
         bsp_pc_write("ENABLE | DISABLE | GOTO X Y | STATUS | STOP | "
                      "ZERO PREPARE | ZERO CONFIRM | PID GET JOINT | "
                      "PID SET JOINT LOOP KP|KI VALUE | "
-                     "PID SAVE JOINT CONFIRM | HELP\r\n");
+                     "PID SAVE JOINT CONFIRM | LIFT UP|DOWN|STOP|STATUS | "
+                     "LIFT HEIGHT MM | MAGNET ON|OFF|STATUS | HELP\r\n");
         break;
     default:
         bsp_pc_write("ERR INVALID_COMMAND\r\n");
@@ -702,15 +805,27 @@ int main(void)
 {
     uint32_t now_ms;
     arm_state_t before;
+    uint16_t saved_lift_pulse_us;
 
     NVIC_PriorityGroupConfig(NVIC_PriorityGroup_2);
     bsp_time_init();
     bsp_serial_init();
+    bsp_lift_servo_init();
+    bsp_magnet_init();
     arm_controller_init(&controller, make_motor_port(&shoulder_motor),
                         make_motor_port(&elbow_motor), bsp_time_now_ms());
+    lift_controller_init(&lift_controller, bsp_time_now_ms());
+    lift_saved_pulse_us = lift_controller.target_pulse_us;
+    if (bsp_lift_storage_load(&saved_lift_pulse_us)) {
+        lift_controller_restore_target_pulse(&lift_controller, saved_lift_pulse_us,
+                                             bsp_time_now_ms());
+        lift_saved_pulse_us = lift_controller.target_pulse_us;
+    }
     bsp_pc_write("ARM READY DISABLED\r\n");
 
     for (;;) {
+        lift_motion_t lift_motion_before;
+
         now_ms = bsp_time_now_ms();
         handle_pc_lines(now_ms);
         handle_motor_frames(&shoulder_motor, ARM_JOINT_SHOULDER, now_ms);
@@ -720,6 +835,14 @@ int main(void)
         if (!any_pid_operation_active()) {
             arm_controller_tick(&controller, now_ms);
         }
+        lift_motion_before = lift_controller.motion;
+        lift_controller_tick(&lift_controller, now_ms);
+        if (lift_motion_before != LIFT_MOTION_STOPPED &&
+            lift_controller.motion == LIFT_MOTION_STOPPED) {
+            persist_lift_target();
+        }
+        bsp_lift_servo_set_pulse_us(lift_controller.output_enabled ?
+                                   lift_controller.target_pulse_us : 0u);
         report_state_transition(before, arm_controller_state(&controller));
     }
 }

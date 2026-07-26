@@ -30,6 +30,20 @@ $targets = @(
         )
     }
     @{
+        Name = 'lift_controller'
+        Sources = @(
+            'tests\host\test_lift_controller.c'
+            'firmware\App\Src\lift_controller.c'
+        )
+    }
+    @{
+        Name = 'lift_persistence'
+        Sources = @(
+            'tests\host\test_lift_persistence.c'
+            'firmware\App\Src\lift_persistence.c'
+        )
+    }
+    @{
         Name = 'arm_controller'
         Sources = @(
             'tests\host\test_arm_controller.c'

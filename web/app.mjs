@@ -4,6 +4,7 @@ import {
   formatPidGet,
   formatPidSave,
   formatPidSet,
+  formatLiftHeight,
   getPollInterval,
   hasTelemetryMismatch,
   normalizeWorkspaceTarget,
@@ -16,6 +17,7 @@ import {
   reduceFirmwareEvent,
 } from './control-state.mjs';
 import { SerialSession } from './serial-session.mjs';
+import { BluetoothSession } from './bluetooth-session.mjs';
 import { DebugBridge } from './debug-bridge.mjs';
 import { WorkspaceView } from './workspace-view.mjs';
 
@@ -23,6 +25,7 @@ const byId = (id) => document.getElementById(id);
 const elements = {
   connectionBadge: byId('connectionBadge'),
   connectButton: byId('connectButton'),
+  bluetoothConnectButton: byId('bluetoothConnectButton'),
   disconnectButton: byId('disconnectButton'),
   enableButton: byId('enableButton'),
   disableButton: byId('disableButton'),
@@ -43,6 +46,13 @@ const elements = {
   pidPositionKiApplyButton: byId('pidPositionKiApplyButton'),
   pidSaveButton: byId('pidSaveButton'),
   pidStatus: byId('pidStatus'),
+  liftHeightInput: byId('liftHeightInput'),
+  liftUpButton: byId('liftUpButton'),
+  liftDownButton: byId('liftDownButton'),
+  liftStatus: byId('liftStatus'),
+  magnetOnButton: byId('magnetOnButton'),
+  magnetOffButton: byId('magnetOffButton'),
+  magnetStatus: byId('magnetStatus'),
   workspaceStage: byId('workspaceStage'),
   workspace: byId('workspace'),
   targetPopover: byId('targetPopover'),
@@ -73,7 +83,14 @@ let pollTimer = null;
 let zeroTimer = null;
 let disconnecting = false;
 let targetPopoverTarget = null;
-const session = new SerialSession();
+let liftMotionActive = null;
+let connectionKind = null;
+const liftCommands = {
+  UP: 'LIFT UP',
+  DOWN: 'LIFT DOWN',
+  STOP: 'LIFT STOP',
+};
+let session = new SerialSession();
 const debugBridge = new DebugBridge();
 const workspaceView = new WorkspaceView(elements.workspace);
 const pidInputs = [
@@ -177,11 +194,86 @@ function applyPidField(loop, term, input) {
   }
 }
 
+function liftStatusText() {
+  const motion = liftMotionActive ?? state.lift.motion;
+  const activity = motion === 'UP'
+    ? '正在上升，松开后保持当前位置'
+    : motion === 'DOWN'
+      ? '正在下降，松开后保持当前位置'
+      : state.lift.active
+        ? '已保持当前位置'
+        : 'PWM 未输出，按住按钮开始控制';
+  const angle = Number.isFinite(state.lift.targetDeg)
+    ? '目标 ' + state.lift.targetDeg.toFixed(1) + '°'
+    : '目标角度未读取';
+  const height = Number.isFinite(state.lift.heightMm)
+    ? '目标高度 ' + state.lift.heightMm.toFixed(1) + ' mm（未标定）'
+    : '高度未标定';
+  return [activity, angle, height].join(' · ');
+}
+
+function magnetStatusText() {
+  if (state.magnet.active === true) {
+    return '已吸附：PB5 高电平输出';
+  }
+  if (state.magnet.active === false) {
+    return '已释放：PB5 低电平输出';
+  }
+  return '未读取电磁铁状态';
+}
+
+function startLiftMotion(direction) {
+  if (!state.connected || liftMotionActive === direction) return;
+  liftMotionActive = direction;
+  render();
+  sendCommand(liftCommands[direction], { dedupeKey: 'lift-motion' });
+}
+
+function stopLiftMotion() {
+  if (!liftMotionActive) return;
+  liftMotionActive = null;
+  render();
+  if (session.connected) {
+    sendCommand(liftCommands.STOP, { dedupeKey: 'lift-stop' });
+  }
+}
+
+function bindLiftHold(button, direction) {
+  button.addEventListener('pointerdown', (event) => {
+    if (button.disabled) return;
+    event.preventDefault();
+    button.setPointerCapture(event.pointerId);
+    startLiftMotion(direction);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture'].forEach((name) => {
+    button.addEventListener(name, stopLiftMotion);
+  });
+}
+
+function commitLiftHeight() {
+  const command = formatLiftHeight(elements.liftHeightInput.valueAsNumber);
+  if (command === null) {
+    elements.liftStatus.textContent = '高度必须是 0～10000 mm 的数字';
+    elements.liftHeightInput.focus();
+    return;
+  }
+  if (sendCommand(command)) {
+    setState({
+      ...state,
+      lift: {
+        ...state.lift,
+        heightMm: elements.liftHeightInput.valueAsNumber,
+      },
+    });
+  }
+}
+
 function render() {
   const permissions = derivePermissions(state);
   const connection = connectionDisplay(state);
 
   elements.connectButton.disabled = !permissions.connect;
+  elements.bluetoothConnectButton.disabled = !permissions.connect;
   elements.disconnectButton.disabled = !permissions.disconnect;
   elements.enableButton.disabled = !permissions.enable;
   elements.disableButton.disabled = !permissions.disable;
@@ -198,6 +290,11 @@ function render() {
   elements.cancelTargetButton.disabled = state.pendingTarget === null;
   elements.commandInput.disabled = !permissions.manualCommand;
   elements.commandSendButton.disabled = !permissions.manualCommand;
+  elements.liftHeightInput.disabled = !state.connected;
+  elements.liftUpButton.disabled = !state.connected;
+  elements.liftDownButton.disabled = !state.connected;
+  elements.magnetOnButton.disabled = !state.connected;
+  elements.magnetOffButton.disabled = !state.connected;
   elements.workspace.classList.toggle('locked', !permissions.selectTarget);
 
   elements.connectionBadge.textContent = connection.label;
@@ -225,6 +322,8 @@ function render() {
   elements.motionWarning.textContent = state.motionWarning === 'SETTLED_WITH_ERROR'
     ? '存在稳态误差，实线为实际位置'
     : '';
+  elements.liftStatus.textContent = liftStatusText();
+  elements.magnetStatus.textContent = magnetStatusText();
 }
 
 function schedulePoll() {
@@ -260,6 +359,8 @@ async function connect() {
   }
 
   try {
+    bindSession(new SerialSession());
+    connectionKind = '串口';
     const authorizedPorts = await navigator.serial.getPorts();
     const port = authorizedPorts.length === 1
       ? authorizedPorts[0]
@@ -269,6 +370,32 @@ async function connect() {
     void debugBridge.publishConnection(true, state);
     log('SYS', '串口已连接', 'system');
     sendCommand('STATUS', { dedupeKey: 'status' });
+    sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
+    sendCommand('MAGNET STATUS', { dedupeKey: 'magnet-status' });
+  }
+  catch (error) {
+    if (error.name !== 'NotFoundError') {
+      log('ERR', error.message, 'error');
+    }
+  }
+}
+
+async function connectBluetooth() {
+  if (!navigator.bluetooth) {
+    log('ERR', '请使用支持 Web Bluetooth 的桌面版 Chrome 或 Edge', 'error');
+    return;
+  }
+
+  try {
+    bindSession(new BluetoothSession({ bluetooth: navigator.bluetooth }));
+    connectionKind = '蓝牙 BT24';
+    await session.connect();
+    setState({ ...createControlState(), connected: true });
+    void debugBridge.publishConnection(true, state);
+    log('SYS', '蓝牙 BT24 已连接', 'system');
+    sendCommand('STATUS', { dedupeKey: 'status' });
+    sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
+    sendCommand('MAGNET STATUS', { dedupeKey: 'magnet-status' });
   }
   catch (error) {
     if (error.name !== 'NotFoundError') {
@@ -285,16 +412,20 @@ async function disconnect() {
   clearTimeout(pollTimer);
   clearInterval(zeroTimer);
   try {
+    stopLiftMotion();
+    await session.whenIdle();
     await session.disconnect();
   }
   catch (error) {
     log('ERR', error.message, 'error');
   }
   finally {
+    const disconnectedKind = connectionKind;
     resetTargetDisplay();
     setState(createControlState());
     void debugBridge.publishConnection(false, state);
-    log('SYS', '串口已断开', 'system');
+    log('SYS', `${disconnectedKind ?? '设备'}已断开`, 'system');
+    connectionKind = null;
     disconnecting = false;
   }
 }
@@ -388,6 +519,7 @@ function normalizeControllerState(nextState, event) {
 }
 
 elements.connectButton.addEventListener('click', connect);
+elements.bluetoothConnectButton.addEventListener('click', connectBluetooth);
 elements.disconnectButton.addEventListener('click', disconnect);
 elements.enableButton.addEventListener('click', () => {
   if (sendCommand('ENABLE')) setCommandingState('ENABLING', false);
@@ -399,6 +531,21 @@ elements.stopButton.addEventListener('click', () => {
   if (sendCommand('STOP', { priority: 'stop' })) setCommandingState('STOPPING', true);
 });
 elements.statusButton.addEventListener('click', () => sendCommand('STATUS', { dedupeKey: 'status' }));
+bindLiftHold(elements.liftUpButton, 'UP');
+bindLiftHold(elements.liftDownButton, 'DOWN');
+elements.magnetOnButton.addEventListener('click', () => {
+  sendCommand('MAGNET ON', { dedupeKey: 'magnet-command' });
+});
+elements.magnetOffButton.addEventListener('click', () => {
+  sendCommand('MAGNET OFF', { dedupeKey: 'magnet-command' });
+});
+elements.liftHeightInput.addEventListener('change', commitLiftHeight);
+elements.liftHeightInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    commitLiftHeight();
+  }
+});
 elements.workspace.addEventListener('click', handleWorkspaceClick);
 elements.cancelTargetButton.addEventListener('click', () => {
   resetTargetDisplay();
@@ -462,7 +609,7 @@ elements.commandForm.addEventListener('submit', (event) => {
 });
 elements.clearLogButton.addEventListener('click', () => elements.serialLog.replaceChildren());
 
-session.addEventListener('line', ({ detail }) => {
+function onSessionLine({ detail }) {
   const logKind = detail.event.kind === 'error'
     ? 'error'
     : detail.event.kind === 'settled-with-error' ? 'warning' : 'normal';
@@ -502,23 +649,42 @@ session.addEventListener('line', ({ detail }) => {
   else if (detail.event.kind === 'error' && detail.event.code.startsWith('PID_')) {
     setPidStatus(`调参失败：${detail.event.code}`, true);
   }
-});
+}
 
-session.addEventListener('error', ({ detail }) => {
+function onSessionError({ detail }) {
   log('ERR', detail.message, 'error');
   void debugBridge.publishError(detail, state);
   void disconnect();
-});
+}
 
-document.addEventListener('visibilitychange', schedulePoll);
-navigator.serial?.addEventListener('disconnect', () => void disconnect());
+function bindSession(nextSession) {
+  session.removeEventListener('line', onSessionLine);
+  session.removeEventListener('error', onSessionError);
+  session = nextSession;
+  session.addEventListener('line', onSessionLine);
+  session.addEventListener('error', onSessionError);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopLiftMotion();
+  }
+  schedulePoll();
+});
+navigator.serial?.addEventListener('disconnect', () => {
+  if (connectionKind === '串口') {
+    void disconnect();
+  }
+});
 window.addEventListener('beforeunload', () => {
+  stopLiftMotion();
   debugBridge.stop();
   void session.disconnect();
 });
 window.addEventListener('resize', positionTargetPopover);
 
 resetTargetDisplay();
+bindSession(session);
 render();
 void debugBridge.start({
   sendCommand,

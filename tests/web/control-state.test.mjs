@@ -25,6 +25,15 @@ test('unconnected UI only allows connect', () => {
   });
 });
 
+test('magnet status is retained independently of arm enable state', () => {
+  const state = reduceFirmwareEvent(
+    createControlState(),
+    { kind: 'magnet-status', active: true },
+  );
+
+  assert.equal(state.magnet.active, true);
+});
+
 test('fresh READY status permits a valid target but not zero preparation', () => {
   let state = {
     ...createControlState(),
