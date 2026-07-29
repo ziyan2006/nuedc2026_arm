@@ -17,7 +17,6 @@ import {
   reduceFirmwareEvent,
 } from './control-state.mjs';
 import { SerialSession } from './serial-session.mjs';
-import { BluetoothSession } from './bluetooth-session.mjs';
 import { DebugBridge } from './debug-bridge.mjs';
 import { WorkspaceView } from './workspace-view.mjs';
 
@@ -25,7 +24,6 @@ const byId = (id) => document.getElementById(id);
 const elements = {
   connectionBadge: byId('connectionBadge'),
   connectButton: byId('connectButton'),
-  bluetoothConnectButton: byId('bluetoothConnectButton'),
   disconnectButton: byId('disconnectButton'),
   enableButton: byId('enableButton'),
   disableButton: byId('disableButton'),
@@ -53,6 +51,13 @@ const elements = {
   magnetOnButton: byId('magnetOnButton'),
   magnetOffButton: byId('magnetOffButton'),
   magnetStatus: byId('magnetStatus'),
+  wristTargetInput: byId('wristTargetInput'),
+  wristEnableButton: byId('wristEnableButton'),
+  wristDisableButton: byId('wristDisableButton'),
+  wristZeroButton: byId('wristZeroButton'),
+  wristStopButton: byId('wristStopButton'),
+  wristGotoButton: byId('wristGotoButton'),
+  wristStatus: byId('wristStatus'),
   workspaceStage: byId('workspaceStage'),
   workspace: byId('workspace'),
   targetPopover: byId('targetPopover'),
@@ -222,6 +227,31 @@ function magnetStatusText() {
   return '未读取电磁铁状态';
 }
 
+function wristStatusText() {
+  const angle = Number.isFinite(state.wrist.angleDeg)
+    ? `当前 ${state.wrist.angleDeg.toFixed(1)}°`
+    : '当前角度未读取';
+  const target = Number.isFinite(state.wrist.targetDeg)
+    ? `目标 ${state.wrist.targetDeg.toFixed(1)}°`
+    : '目标角度未读取';
+  const activity = state.wrist.state === 'ENABLED'
+    ? '已使能'
+    : state.wrist.state === 'DISABLED'
+      ? '已失能'
+      : '状态未读取';
+  return [activity, angle, target].join(' · ');
+}
+
+function commitWristTarget() {
+  const target = elements.wristTargetInput.valueAsNumber;
+  if (!Number.isFinite(target) || target < -360 || target > 360) {
+    elements.wristStatus.textContent = '目标角度必须是 -360～360° 的数字';
+    elements.wristTargetInput.focus();
+    return;
+  }
+  sendCommand(`WRIST GOTO ${target.toFixed(2)}`, { dedupeKey: 'wrist-goto' });
+}
+
 function startLiftMotion(direction) {
   if (!state.connected || liftMotionActive === direction) return;
   liftMotionActive = direction;
@@ -273,7 +303,6 @@ function render() {
   const connection = connectionDisplay(state);
 
   elements.connectButton.disabled = !permissions.connect;
-  elements.bluetoothConnectButton.disabled = !permissions.connect;
   elements.disconnectButton.disabled = !permissions.disconnect;
   elements.enableButton.disabled = !permissions.enable;
   elements.disableButton.disabled = !permissions.disable;
@@ -295,6 +324,12 @@ function render() {
   elements.liftDownButton.disabled = !state.connected;
   elements.magnetOnButton.disabled = !state.connected;
   elements.magnetOffButton.disabled = !state.connected;
+  elements.wristTargetInput.disabled = !state.connected;
+  elements.wristEnableButton.disabled = !state.connected || state.wrist.state === 'ENABLED';
+  elements.wristDisableButton.disabled = !state.connected || state.wrist.state === 'DISABLED';
+  elements.wristZeroButton.disabled = !state.connected;
+  elements.wristStopButton.disabled = !state.connected;
+  elements.wristGotoButton.disabled = !state.connected || state.wrist.state !== 'ENABLED';
   elements.workspace.classList.toggle('locked', !permissions.selectTarget);
 
   elements.connectionBadge.textContent = connection.label;
@@ -324,6 +359,7 @@ function render() {
     : '';
   elements.liftStatus.textContent = liftStatusText();
   elements.magnetStatus.textContent = magnetStatusText();
+  elements.wristStatus.textContent = wristStatusText();
 }
 
 function schedulePoll() {
@@ -333,6 +369,7 @@ function schedulePoll() {
   }
   pollTimer = setTimeout(() => {
     sendCommand('STATUS', { dedupeKey: 'status' });
+    sendCommand('WRIST STATUS', { dedupeKey: 'wrist-status' });
     render();
     schedulePoll();
   }, getPollInterval(state, document.hidden));
@@ -372,30 +409,7 @@ async function connect() {
     sendCommand('STATUS', { dedupeKey: 'status' });
     sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
     sendCommand('MAGNET STATUS', { dedupeKey: 'magnet-status' });
-  }
-  catch (error) {
-    if (error.name !== 'NotFoundError') {
-      log('ERR', error.message, 'error');
-    }
-  }
-}
-
-async function connectBluetooth() {
-  if (!navigator.bluetooth) {
-    log('ERR', '请使用支持 Web Bluetooth 的桌面版 Chrome 或 Edge', 'error');
-    return;
-  }
-
-  try {
-    bindSession(new BluetoothSession({ bluetooth: navigator.bluetooth }));
-    connectionKind = '蓝牙 BT24';
-    await session.connect();
-    setState({ ...createControlState(), connected: true });
-    void debugBridge.publishConnection(true, state);
-    log('SYS', '蓝牙 BT24 已连接', 'system');
-    sendCommand('STATUS', { dedupeKey: 'status' });
-    sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
-    sendCommand('MAGNET STATUS', { dedupeKey: 'magnet-status' });
+    sendCommand('WRIST STATUS', { dedupeKey: 'wrist-status' });
   }
   catch (error) {
     if (error.name !== 'NotFoundError') {
@@ -481,7 +495,7 @@ function handleWorkspaceClick(event) {
     ? '已吸附到最大伸直位置'
     : '';
   elements.targetReason.textContent = normalizedTarget.snapped
-    ? '最大半径 303.88 mm，等待确认'
+    ? '最大半径 245.38 mm，等待确认'
     : '等待确认，不会立即运动';
   setState({ ...state, pendingTarget: roundedTarget, targetValid: true });
   showTargetPopover(roundedTarget);
@@ -519,7 +533,6 @@ function normalizeControllerState(nextState, event) {
 }
 
 elements.connectButton.addEventListener('click', connect);
-elements.bluetoothConnectButton.addEventListener('click', connectBluetooth);
 elements.disconnectButton.addEventListener('click', disconnect);
 elements.enableButton.addEventListener('click', () => {
   if (sendCommand('ENABLE')) setCommandingState('ENABLING', false);
@@ -538,6 +551,27 @@ elements.magnetOnButton.addEventListener('click', () => {
 });
 elements.magnetOffButton.addEventListener('click', () => {
   sendCommand('MAGNET OFF', { dedupeKey: 'magnet-command' });
+});
+elements.wristEnableButton.addEventListener('click', () => {
+  sendCommand('WRIST ENABLE', { dedupeKey: 'wrist-command' });
+});
+elements.wristDisableButton.addEventListener('click', () => {
+  sendCommand('WRIST DISABLE', { dedupeKey: 'wrist-command' });
+});
+elements.wristZeroButton.addEventListener('click', () => {
+  if (window.confirm('确认将腕部当前位置设置为零点？此操作不会让腕部自动转动。')) {
+    sendCommand('WRIST ZERO', { dedupeKey: 'wrist-command' });
+  }
+});
+elements.wristStopButton.addEventListener('click', () => {
+  sendCommand('WRIST STOP', { priority: 'stop' });
+});
+elements.wristGotoButton.addEventListener('click', commitWristTarget);
+elements.wristTargetInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    commitWristTarget();
+  }
 });
 elements.liftHeightInput.addEventListener('change', commitLiftHeight);
 elements.liftHeightInput.addEventListener('keydown', (event) => {

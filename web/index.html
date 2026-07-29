@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>二自由度机械臂控制台</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -20,10 +21,9 @@
       <section>
         <div class="section-heading">
           <h2>连接方式</h2>
-          <span>USB 115200 / BLE</span>
+          <span>USB-TTL · 9600</span>
         </div>
         <button id="connectButton" class="primary">连接 USB 串口</button>
-        <button id="bluetoothConnectButton" class="primary">连接蓝牙 BT24</button>
         <button id="disconnectButton" disabled>断开连接</button>
       </section>
 
@@ -71,6 +71,26 @@
           <button id="magnetOffButton" disabled>释放 OFF</button>
         </div>
         <output id="magnetStatus" class="magnet-status" aria-live="polite">未读取电磁铁状态</output>
+      </section>
+
+      <section class="wrist-section">
+        <div class="section-heading">
+          <h2>腕部旋转</h2>
+          <span>RS-485 · ID 1</span>
+        </div>
+        <p class="warning-copy">使用 PA9/PA10 的硬件串口控制。先使能再转动；置零不会发送运动指令。目标范围暂限 ±360°。</p>
+        <label class="wrist-target-label" for="wristTargetInput">
+          目标角度（°）
+          <input id="wristTargetInput" type="number" min="-360" max="360" step="0.1" inputmode="decimal" value="0" disabled>
+        </label>
+        <div class="wrist-actions">
+          <button id="wristEnableButton" class="success" disabled>使能腕部</button>
+          <button id="wristDisableButton" disabled>失能腕部</button>
+          <button id="wristZeroButton" disabled>当前位置置零</button>
+          <button id="wristStopButton" class="danger" disabled>停止腕部</button>
+        </div>
+        <button id="wristGotoButton" class="primary" disabled>前往目标角度</button>
+        <output id="wristStatus" class="wrist-status" aria-live="polite">未读取腕部状态</output>
       </section>
 
       <section class="pid-section">

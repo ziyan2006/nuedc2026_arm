@@ -76,7 +76,7 @@ test('lift-height formatting validates and preserves one decimal place', () => {
 });
 
 test('telemetry mismatch compares joint-derived and reported endpoints', () => {
-  assert.equal(hasTelemetryMismatch({ j1: 0, j2: 0, x: 303.88, y: 0 }), false);
+  assert.equal(hasTelemetryMismatch({ j1: 0, j2: 0, x: 245.38, y: 0 }), false);
   assert.equal(hasTelemetryMismatch({ j1: 0, j2: 0, x: 290, y: 0 }), true);
   assert.equal(hasTelemetryMismatch({ j1: null, j2: 0, x: 290, y: 0 }), false);
 });
@@ -102,18 +102,18 @@ test('target popover stays near the point and flips at top-right edges', () => {
 
 test('workspace targets snap only near the maximum reach', () => {
   assert.deepEqual(
-    normalizeWorkspaceTarget({ x: 303.88, y: 0 }),
-    { accepted: true, snapped: false, target: { x: 303.88, y: 0 } },
+    normalizeWorkspaceTarget({ x: 245.38, y: 0 }),
+    { accepted: true, snapped: false, target: { x: 245.38, y: 0 } },
   );
 
-  const snapped = normalizeWorkspaceTarget({ x: 313.88, y: 0 });
+  const snapped = normalizeWorkspaceTarget({ x: 255.38, y: 0 });
   assert.equal(snapped.accepted, true);
   assert.equal(snapped.snapped, true);
-  assert.ok(Math.abs(snapped.target.x - 303.88) < 1e-6);
+  assert.ok(Math.abs(snapped.target.x - 245.38) < 1e-6);
   assert.ok(Math.abs(snapped.target.y) < 1e-6);
 
   assert.deepEqual(
-    normalizeWorkspaceTarget({ x: 324, y: 0 }),
+    normalizeWorkspaceTarget({ x: 266, y: 0 }),
     { accepted: false, snapped: false, target: null, reason: 'UNREACHABLE' },
   );
   assert.deepEqual(

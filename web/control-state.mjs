@@ -28,6 +28,11 @@ export function createControlState() {
     magnet: {
       active: null,
     },
+    wrist: {
+      state: 'UNKNOWN',
+      angleDeg: null,
+      targetDeg: null,
+    },
   };
 }
 
@@ -97,6 +102,17 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
     return {
       ...state,
       magnet: { active: event.active },
+    };
+  }
+
+  if (event.kind === 'wrist-status') {
+    return {
+      ...state,
+      wrist: {
+        state: event.state,
+        angleDeg: event.angleDeg,
+        targetDeg: event.targetDeg,
+      },
     };
   }
 

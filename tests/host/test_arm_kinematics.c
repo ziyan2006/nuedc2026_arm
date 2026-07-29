@@ -10,32 +10,32 @@ int main(void)
     arm_ik_solution_t solution;
 
     arm_forward(0.0f, 0.0f, &point);
-    ASSERT_NEAR(303.88f, point.x_mm, 0.02f);
+    ASSERT_NEAR(245.38f, point.x_mm, 0.02f);
     ASSERT_NEAR(0.0f, point.y_mm, 0.02f);
 
     ASSERT_EQ_INT(ARM_IK_OK,
-                  arm_inverse(151.94f, 151.94f, 0.0f, 0.0f, &solution));
+                  arm_inverse(122.69f, 122.69f, 0.0f, 0.0f, &solution));
     ASSERT_TRUE(solution.shoulder_deg >= ARM_SHOULDER_MIN_DEG);
     ASSERT_TRUE(solution.shoulder_deg <= ARM_SHOULDER_MAX_DEG);
     ASSERT_TRUE(solution.elbow_deg >= ARM_ELBOW_MIN_DEG);
     ASSERT_TRUE(solution.elbow_deg <= ARM_ELBOW_MAX_DEG);
 
     arm_forward(solution.shoulder_deg, solution.elbow_deg, &point);
-    ASSERT_NEAR(151.94f, point.x_mm, 0.05f);
-    ASSERT_NEAR(151.94f, point.y_mm, 0.05f);
+    ASSERT_NEAR(122.69f, point.x_mm, 0.05f);
+    ASSERT_NEAR(122.69f, point.y_mm, 0.05f);
 
     ASSERT_EQ_INT(ARM_IK_UNREACHABLE,
-                  arm_inverse(304.0f, 0.0f, 0.0f, 0.0f, &solution));
+                  arm_inverse(246.0f, 0.0f, 0.0f, 0.0f, &solution));
     ASSERT_EQ_INT(ARM_IK_OK,
-                  arm_inverse(-303.88f, 0.0f, 0.0f, 0.0f, &solution));
+                  arm_inverse(-245.38f, 0.0f, 0.0f, 0.0f, &solution));
     ASSERT_NEAR(180.0f, solution.shoulder_deg, 0.1f);
     ASSERT_NEAR(0.0f, solution.elbow_deg, 1.0f);
     ASSERT_EQ_INT(ARM_IK_OK,
-                  arm_inverse(303.88f, 0.0f, 0.0f, 0.0f, &solution));
+                  arm_inverse(245.38f, 0.0f, 0.0f, 0.0f, &solution));
     ASSERT_NEAR(0.0f, solution.shoulder_deg, 0.05f);
     ASSERT_NEAR(0.0f, solution.elbow_deg, 0.05f);
     ASSERT_EQ_INT(ARM_IK_OK,
-                  arm_inverse(303.9f, 0.0f, 0.0f, 0.0f, &solution));
+                  arm_inverse(245.4f, 0.0f, 0.0f, 0.0f, &solution));
     ASSERT_NEAR(0.0f, solution.shoulder_deg, 0.05f);
     ASSERT_NEAR(0.0f, solution.elbow_deg, 0.05f);
 

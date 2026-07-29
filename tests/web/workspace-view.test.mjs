@@ -57,7 +57,7 @@ test('reachable samples stay inside maximum radius', () => {
   const points = sampleReachablePoints(30);
   assert.ok(points.length > 20);
   assert.ok(points.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y)));
-  assert.ok(points.every((point) => Math.hypot(point.x, point.y) <= 303.881));
+  assert.ok(points.every((point) => Math.hypot(point.x, point.y) <= 245.381));
   assert.ok(points.every((point) => point.y >= -0.001));
   assert.ok(points.some((point) => point.y > 0));
   assert.ok(points.some((point) => point.x < 0));
@@ -88,10 +88,10 @@ test('workspace view renders actual and preview poses independently', () => {
     assert.equal(view.actualA.getAttribute('hidden'), null);
     assert.equal(view.elbow.getAttribute('hidden'), null);
     assert.equal(view.end.getAttribute('hidden'), null);
-    assert.equal(view.end.getAttribute('cx'), String(worldToScreen({ x: 303.88, y: 0 }, view.viewport).x));
+    assert.equal(view.end.getAttribute('cx'), String(worldToScreen({ x: 245.38, y: 0 }, view.viewport).x));
     assert.equal(view.previewA.getAttribute('hidden'), '');
 
-    view.renderPreview({ x: 151.94, y: 151.94 }, { j1: 0, j2: 90 });
+    view.renderPreview({ x: 122.69, y: 122.69 }, { j1: 0, j2: 90 });
     assert.equal(view.previewA.getAttribute('hidden'), null);
     assert.equal(view.actualA.getAttribute('hidden'), null);
     assert.equal(view.target.getAttribute('hidden'), null);

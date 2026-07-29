@@ -6,8 +6,11 @@
 
 | MCU 引脚 | 外设 | 方向（相对 MCU） | 网络名建议 | 连接对象 |
 | --- | --- | --- | --- | --- |
-| PA9 | USART1_TX | 输出 | `HOST_TX_3V3` | USB-TTL / CH340 的 RX |
-| PA10 | USART1_RX | 输入 | `HOST_RX_3V3` | USB-TTL / CH340 的 TX |
+| PA9 | USART1_TX | 输出 | `WRIST_485_DI` | MAX3485 / SP3485 `DI` |
+| PA10 | USART1_RX | 输入 | `WRIST_485_RO` | MAX3485 / SP3485 `RO` |
+| PA1 | GPIO | 输出 | `WRIST_485_DIR` | MAX3485 / SP3485 `DE` 与 `/RE` |
+| PB8 | 软件 UART TX | 输出 | `HOST_TX_3V3` | USB-TTL / CH340 的 RX，9600 8N1 |
+| PB9 | 软件 UART RX | 输入 | `HOST_RX_3V3` | USB-TTL / CH340 的 TX，9600 8N1 |
 | PA2 | USART2_TX | 输出 | `SHOULDER_RX` | 肩部 F32C 的 RX（针 3） |
 | PA3 | USART2_RX | 输入 | `SHOULDER_TX` | 肩部 F32C 的 TX（针 1） |
 | PB10 | USART3_TX | 输出 | `ELBOW_RX` | 肘部 F32C 的 RX（针 3） |
@@ -39,8 +42,8 @@
 | 建议针序 | 网络名 | 说明 |
 | --- | --- | --- |
 | 1 | `GND` | 必须与 STM32、两个 F32C、电机电源共地 |
-| 2 | `HOST_RX_3V3` | 接 USB-TTL 的 TX |
-| 3 | `HOST_TX_3V3` | 接 USB-TTL 的 RX |
+| 2 | `HOST_RX_3V3` | 接 USB-TTL 的 TX（PB9） |
+| 3 | `HOST_TX_3V3` | 接 USB-TTL 的 RX（PB8） |
 | 4 | `3V3` | 可选，仅作逻辑参考；不要用作电机供电 |
 
 ### SWD `J_SWD`

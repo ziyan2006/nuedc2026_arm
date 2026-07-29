@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { ARM_CONFIG } from '../../web/arm-config.mjs';
 
 test('configuration matches firmware', () => {
-  assert.equal(ARM_CONFIG.link1Mm, 151.94);
-  assert.equal(ARM_CONFIG.link2Mm, 151.94);
+  assert.equal(ARM_CONFIG.link1Mm, 122.69);
+  assert.equal(ARM_CONFIG.link2Mm, 122.69);
   assert.deepEqual(ARM_CONFIG.shoulderDeg, { min: 0, max: 180 });
   assert.deepEqual(ARM_CONFIG.elbowDeg, { min: -150, max: 150 });
-  assert.equal(ARM_CONFIG.serial.baudRate, 115200);
+  assert.equal(ARM_CONFIG.serial.baudRate, 9600);
   assert.deepEqual(ARM_CONFIG.polling, {
     movingMs: 200,
     idleMs: 500,

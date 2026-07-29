@@ -23,8 +23,8 @@
 | --- | --- |
 | 主控制器 | STM32F103C8T6（64 KB Flash / 20 KB RAM） |
 | 关节电机 | 2 × WHEELTEC F32C |
-| 连杆长度 | `L1 = 151.94 mm`，`L2 = 151.94 mm` |
-| 理论最大半径 | `303.88 mm` |
+| 连杆长度 | `L1 = 122.69 mm`，`L2 = 122.69 mm` |
+| 理论最大半径 | `245.38 mm` |
 | 肩关节范围 `J1` | `0°～180°` |
 | 肘关节范围 `J2` | `-150°～+150°` |
 | 默认关节速度 | `5 RPM`（约 `30°/s`） |
@@ -38,7 +38,7 @@
 - 向右为 `+X`，向上为 `+Y`。
 - 两段连杆向 `+X` 完全伸直时，`J1 = 0°`、`J2 = 0°`。
 - 关节逆时针方向为正；`J2` 是第二连杆相对第一连杆的夹角。
-- 网页仅接受第一、第二象限（`Y ≥ 0`）内的目标；接近最大半径的点击会吸附到 `303.88 mm` 圆周。
+- 网页仅接受第一、第二象限（`Y ≥ 0`）内的目标；接近最大半径的点击会吸附到 `245.38 mm` 圆周。
 - 目标必须同时满足两关节限位。不可达目标返回 `ERR UNREACHABLE` 或 `ERR JOINT_LIMIT`，不会发送位置命令。
 
 ## 硬件与接线
@@ -47,8 +47,11 @@
 
 | 功能 | STM32 引脚 | 外部连接 | 说明 |
 | --- | --- | --- | --- |
-| 主机串口 TX | `PA9` / USART1_TX | USB-TTL / CH340 RX；或 DX-BT24 RX | 网页控制台和调试命令输出 |
-| 主机串口 RX | `PA10` / USART1_RX | USB-TTL / CH340 TX；或 DX-BT24 TX | 命令输入 |
+| 腕部 RS-485 TX | `PA9` / USART1_TX | MAX3485 / SP3485 `DI` | 腕部控越电机，115200 8N1 |
+| 腕部 RS-485 RX | `PA10` / USART1_RX | MAX3485 / SP3485 `RO` | 腕部角度与命令回复 |
+| 腕部 RS-485 方向 | `PA1` | MAX3485 / SP3485 `DE` 与 `/RE` 并联 | 高电平发送、低电平接收 |
+| 主机串口 TX | `PB8` / 软件 UART | USB-TTL / CH340 RX | 网页控制台和调试命令输出，9600 8N1 |
+| 主机串口 RX | `PB9` / 软件 UART | USB-TTL / CH340 TX | 命令输入，9600 8N1 |
 | 肩部电机 TX | `PA2` / USART2_TX | 肩部 F32C RX（针 3） | 115200 8N1 |
 | 肩部电机 RX | `PA3` / USART2_RX | 肩部 F32C TX（针 1） | 反馈角度回传 |
 | 肘部电机 TX | `PB10` / USART3_TX | 肘部 F32C RX（针 3） | 115200 8N1 |
@@ -57,12 +60,12 @@
 | 末端电磁铁 | `PB5` | MOSFET / 继电器驱动输入 | 高电平吸附，默认低电平 |
 | 预留 I²C | `PB6` / `PB7` | 视觉模块 I²C SCL / SDA | 当前未被固件占用 |
 
-两台 F32C 分别使用独立 UART，因此均可保留出厂默认地址 `ID=2`。所有 UART 都是 **3.3 V TTL**，不得直接接入 5 V 逻辑电平。
+两台 F32C 分别使用独立 UART，因此均可保留出厂默认地址 `ID=2`。腕部控越电机使用 `ID=1` 的 RS-485 总线，必须经过 `MAX3485` / `SP3485` 收发器连接 `A/B` 差分线；肩、肘与主机 USB-TTL 均使用 **3.3 V TTL**。
 
 ### 电源与电磁铁驱动
 
 - 电机使用独立 `8～15 V` 电源链路；不得由 STM32 的 `5 V` 或 `3.3 V` 引脚供电。
-- STM32、USB-TTL、肩部电机、肘部电机、舵机电源和电磁铁电源必须共地。
+- STM32、USB-TTL、RS-485 收发器、腕部电机、肩部电机、肘部电机、舵机电源和电磁铁电源必须共地。
 - 电磁铁线圈**不得直接接 `PB5`**。推荐低边 N-MOSFET：`PB5 → 100 Ω → Gate`、Gate 对地 `10 kΩ` 下拉、线圈并反向续流二极管。
 - 大电流回路应在电源附近闭合，避免电机或线圈电流经过 MCU/串口地线。
 
@@ -76,7 +79,7 @@
 - STM32CubeIDE 1.17（默认路径：`C:\ST\STM32CubeIDE_1.17.0\STM32CubeIDE`）；
 - ST-Link（烧录时）；
 - Node.js（网页测试和本地页面服务）；
-- Chrome 或 Edge（Web Serial 或 Web Bluetooth）。
+- Chrome 或 Edge（Web Serial）。
 
 ### 构建固件
 
@@ -116,12 +119,13 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release
 
 使用流程：
 
-1. 使用 USB 方式时关闭其他占用 CH340 串口的程序；使用蓝牙方式时确认 DX-BT24 已接入 `PA9/PA10`，并且没有被其他设备连接；
-2. 点击“连接 USB 串口”选择 `PA9/PA10` 的 CH340 端口，或点击“连接蓝牙 BT24”并在系统弹窗中选择模块；
+1. 关闭其他占用 USB-TTL / CH340 串口的程序；USB-TTL 必须连接 `PB8/PB9`，并设置为 `9600 8N1`；
+2. 点击“连接 USB 串口”选择 CH340 端口；
 3. 确认页面出现 `STATUS ...`，并在机械臂失能、人工摆直后完成零位标定；
 4. 点击“使能”，等待 `OK ENABLED`；
 5. 在工作空间点击目标点，检查浮动面板中的坐标和预计关节角，再点击“确认前往”；
-6. 结束运动后点击“失能”；需要时使用“整体升降”或“末端电磁铁”卡片。
+6. 需要腕部旋转时，先点击“使能腕部”，可读取角度、当前位置置零或前往 `±360°` 目标；结束后失能腕部。
+7. 结束运动后点击“失能”；需要时使用“整体升降”或“末端电磁铁”卡片。
 
 页面不显示调试接口。页面已连接串口时，可由本机 PowerShell 将单行命令交给页面串口队列，避免抢占 COM 口：
 
@@ -142,8 +146,8 @@ tools\arm_debug.ps1 -Events -After 0
 
 | 项目 | 约定 |
 | --- | --- |
-| 物理接口 | USART1：`PA9` TX、`PA10` RX；电脑可经 USB-TTL / CH340 直连，也可经 DX-BT24 的 BLE 透明串口连接 |
-| 串口格式 | `115200 8N1`，无硬件流控 |
+| 物理接口 | 软件 UART：`PB8` TX、`PB9` RX，经 USB-TTL / CH340 连接电脑 |
+| 串口格式 | `9600 8N1`，无硬件流控 |
 | 编码 | ASCII 文本 |
 | 命令结束符 | `LF`、`CR` 或 `CRLF` |
 | 大小写 | 不敏感；例如 `status` 和 `STATUS` 等效 |
@@ -173,6 +177,11 @@ tools\arm_debug.ps1 -Events -After 0
 | `MAGNET ON` | 任意 | 令 `PB5=1`，电磁铁吸附，返回电磁铁状态行。 |
 | `MAGNET OFF` | 任意 | 令 `PB5=0`，电磁铁释放，返回电磁铁状态行。 |
 | `MAGNET STATUS` | 任意 | 查询电磁铁状态。 |
+| `WRIST ENABLE` / `WRIST DISABLE` | 任意 | 使能 / 失能 ID=1 的控越 RS-485 腕部电机。 |
+| `WRIST STOP` | 任意 | 停止腕部，但不改变使能状态。 |
+| `WRIST STATUS` | 任意 | 读取腕部多圈绝对角度。 |
+| `WRIST ZERO` | 任意 | 将腕部当前位置设为 RAM 零点，不发送运动指令。 |
+| `WRIST GOTO <DEG>` | 腕部已使能，`-360 ≤ DEG ≤ 360` | 以 180°/s 上限发送多圈位置命令。 |
 | `HELP` | 任意 | 返回固件支持的命令简表。 |
 
 `<JOINT>` 只能为 `SHOULDER` 或 `ELBOW`。`<X_MM>`、`<Y_MM>` 和 `<MM>` 必须是有限浮点数；PID 值必须是 `0～255` 的整数。
@@ -193,6 +202,7 @@ tools\arm_debug.ps1 -Events -After 0
 | `OK PID_SAVED JOINT=<...>` | PID 已保存到对应 F32C。 |
 | `LIFT STATUS MOTION=<UP\|DOWN\|STOPPED> ACTIVE=<0\|1> PULSE_US=<N> TARGET_DEG=<N> HEIGHT_MM=<N\|NA>` | 升降状态。`ACTIVE=1` 表示 PWM 正在输出，`MOTION=STOPPED` 且 `ACTIVE=1` 表示舵机保持当前位置。 |
 | `MAGNET STATUS ACTIVE=<0\|1>` | 电磁铁状态；`1` 为 `PB5` 高电平吸附，`0` 为低电平释放。 |
+| `WRIST STATUS STATE=<ENABLED\|DISABLED> ANGLE_DEG=<N\|NA> TARGET_DEG=<N>` | 腕部状态与多圈角度；角度单位 °。 |
 
 ### 错误回复与处理
 
@@ -209,6 +219,8 @@ tools\arm_debug.ps1 -Events -After 0
 | `ERR PID_BUSY` | 上一次 PID 通信尚未完成；等待返回后再操作。 |
 | `ERR PID_VERIFY_FAILED JOINT=<...> FIELD=<...> EXPECTED=<N> ACTUAL=<N>` | PID 回读值与期望值不一致；不要保存参数，先检查电机通信与电机实际参数。 |
 | `ERR LIFT_INVALID_HEIGHT` | `LIFT HEIGHT` 参数不是非负有限数字。 |
+| `ERR WRIST_BUSY` / `ERR WRIST_TIMEOUT` / `ERR WRIST_RESPONSE` | 腕部 RS-485 上一笔通信未结束、超时或回复校验失败；检查 A/B、共地、收发器方向与电机 ID。 |
+| `ERR WRIST_NOT_ENABLED` / `ERR WRIST_ANGLE_RANGE` | 腕部尚未使能，或目标角度超出当前软件限制 `±360°`。 |
 | `ERR INVALID_COMMAND` | 命令语法不符合本协议。 |
 
 ### PID 编码说明

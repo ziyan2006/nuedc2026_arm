@@ -22,3 +22,18 @@ void USART3_IRQHandler(void)
 {
     bsp_serial_usart3_irq();
 }
+
+void EXTI9_5_IRQHandler(void)
+{
+    bsp_serial_exti9_5_irq();
+}
+
+void TIM3_IRQHandler(void)
+{
+    bsp_serial_tim3_irq();
+}
+
+void TIM4_IRQHandler(void)
+{
+    bsp_serial_tim4_irq();
+}
