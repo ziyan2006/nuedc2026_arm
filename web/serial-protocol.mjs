@@ -102,20 +102,6 @@ export function parseFirmwareLine(line) {
     return { kind: 'magnet-status', active: values.ACTIVE === '1' };
   }
 
-  if (tokens[0] === 'WRIST' && tokens[1] === 'STATUS') {
-    const values = Object.fromEntries(
-      tokens.slice(2).map((token) => token.split('=', 2)),
-    );
-    const angleDeg = Number(values.ANGLE_DEG);
-    const targetDeg = Number(values.TARGET_DEG);
-    return {
-      kind: 'wrist-status',
-      state: values.STATE ?? 'UNKNOWN',
-      angleDeg: Number.isFinite(angleDeg) ? angleDeg : null,
-      targetDeg: Number.isFinite(targetDeg) ? targetDeg : null,
-    };
-  }
-
   if (tokens[0] === 'OK' && tokens[1] === 'MOVING') {
     return {
       kind: 'moving',

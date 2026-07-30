@@ -16,13 +16,8 @@ void bsp_pc_write(const char *text);
 bool bsp_motor_send(bsp_motor_t motor, const uint8_t *data, size_t length);
 bool bsp_motor_take_frame(bsp_motor_t motor, uint8_t *frame,
                           size_t capacity, size_t *length);
-bool bsp_wrist_send(const uint8_t *data, size_t length);
-bool bsp_wrist_take_frame(uint8_t *frame, size_t capacity, size_t *length);
 void bsp_serial_usart1_irq(void);
 void bsp_serial_usart2_irq(void);
 void bsp_serial_usart3_irq(void);
-void bsp_serial_exti9_5_irq(void);
-void bsp_serial_tim3_irq(void);
-void bsp_serial_tim4_irq(void);
 
 #endif

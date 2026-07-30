@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 const requiredIds = [
   'connectionBadge',
   'connectButton',
+  'bluetoothConnectButton',
   'disconnectButton',
   'enableButton',
   'disableButton',
@@ -32,13 +33,6 @@ const requiredIds = [
   'magnetOnButton',
   'magnetOffButton',
   'magnetStatus',
-  'wristTargetInput',
-  'wristEnableButton',
-  'wristDisableButton',
-  'wristZeroButton',
-  'wristStopButton',
-  'wristGotoButton',
-  'wristStatus',
   'workspace',
   'workspaceStage',
   'targetPopover',
@@ -97,10 +91,8 @@ test('application source includes all safety commands and lifecycle hooks', asyn
   for (const marker of [
     'ENABLE', 'DISABLE', 'STOP', 'STATUS', 'ZERO PREPARE', 'ZERO CONFIRM',
     'PID GET', 'PID SET', 'PID SAVE', 'LIFT UP', 'LIFT DOWN', 'LIFT STOP',
-    'LIFT HEIGHT', 'MAGNET ON', 'MAGNET OFF', 'MAGNET STATUS',
-    'WRIST ENABLE', 'WRIST DISABLE', 'WRIST STOP', 'WRIST ZERO', 'WRIST GOTO', 'WRIST STATUS',
-    'pointerdown', 'pointerup', 'pointercancel', 'window.confirm',
-    'visibilitychange', 'beforeunload', 'navigator.serial.getPorts',
+    'LIFT HEIGHT', 'MAGNET ON', 'MAGNET OFF', 'MAGNET STATUS', 'pointerdown', 'pointerup', 'pointercancel', 'window.confirm',
+    'visibilitychange', 'beforeunload', 'navigator.serial.getPorts', 'navigator.bluetooth',
   ]) {
     assert.ok(source.includes(marker), `missing app marker: ${marker}`);
   }

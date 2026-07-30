@@ -74,12 +74,6 @@ button:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
 .magnet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
 .magnet-actions button { margin: 0; }
 .magnet-status { display: block; min-height: 34px; margin-top: 7px; padding: 8px; border-radius: 7px; background: #eef3f8; color: #425166; font-size: 11px; font-weight: 700; line-height: 1.45; }
-.wrist-target-label { display: grid; gap: 5px; color: #536176; font-size: 12px; font-weight: 800; }
-.wrist-target-label input { width: 100%; }
-.wrist-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 9px; }
-.wrist-actions button, .wrist-section > button { margin: 0; }
-.wrist-section > button { width: 100%; margin-top: 7px; }
-.wrist-status { display: block; min-height: 34px; margin-top: 7px; padding: 8px; border-radius: 7px; background: #eef3f8; color: #425166; font-size: 11px; font-weight: 700; line-height: 1.45; }
 .pid-joint-label { display: grid; gap: 5px; color: #536176; font-size: 12px; font-weight: 800; }
 .pid-joint-label select,
 .pid-field-grid input { width: 100%; min-width: 0; padding: 8px; border: 1px solid #b8c2cf; border-radius: 7px; background: white; color: #172033; }

@@ -84,24 +84,3 @@ test('magnet status exposes whether the coil driver is active', () => {
     { kind: 'magnet-status', active: false },
   );
 });
-
-test('wrist status exposes enable state and multi-turn angle', () => {
-  assert.deepEqual(
-    parseFirmwareLine('WRIST STATUS STATE=ENABLED ANGLE_DEG=-123.4 TARGET_DEG=90.0'),
-    {
-      kind: 'wrist-status',
-      state: 'ENABLED',
-      angleDeg: -123.4,
-      targetDeg: 90,
-    },
-  );
-  assert.deepEqual(
-    parseFirmwareLine('WRIST STATUS STATE=DISABLED ANGLE_DEG=NA TARGET_DEG=0.0'),
-    {
-      kind: 'wrist-status',
-      state: 'DISABLED',
-      angleDeg: null,
-      targetDeg: 0,
-    },
-  );
-});

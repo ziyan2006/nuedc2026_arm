@@ -12,13 +12,11 @@
 #include "bsp_time.h"
 #include "command_parser.h"
 #include "f32c_protocol.h"
-#include "ky_rs485_protocol.h"
 #include "lift_controller.h"
 #include "misc.h"
 #include "stm32f10x.h"
 
 #define MOTOR_FRAME_MAX 24u
-#define WRIST_FRAME_MAX KY_RS485_MAX_FRAME_LENGTH
 #define PC_LINE_MAX 96u
 #define RESPONSE_MAX 192u
 
@@ -44,32 +42,12 @@ typedef struct {
     uint32_t deadline_ms;
 } pid_pending_t;
 
-typedef enum {
-    WRIST_PENDING_NONE = 0,
-    WRIST_PENDING_ENABLE,
-    WRIST_PENDING_DISABLE,
-    WRIST_PENDING_STOP,
-    WRIST_PENDING_ZERO,
-    WRIST_PENDING_ANGLE,
-    WRIST_PENDING_GOTO
-} wrist_pending_type_t;
-
-typedef struct {
-    wrist_pending_type_t pending;
-    uint32_t deadline_ms;
-    bool enabled;
-    bool angle_valid;
-    float current_deg;
-    float target_deg;
-} wrist_controller_t;
-
 static arm_controller_t controller;
 static pid_pending_t pid_pending[2];
 static lift_controller_t lift_controller;
 static bool lift_height_set;
 static float lift_height_mm;
 static uint16_t lift_saved_pulse_us;
-static wrist_controller_t wrist_controller;
 
 static f32c_motor_context_t shoulder_motor = {
     BSP_MOTOR_SHOULDER, ARM_SHOULDER_MOTOR_ID,
@@ -354,151 +332,6 @@ static void write_magnet_status(void)
     bsp_pc_write(response);
 }
 
-static const char *wrist_state_name(void)
-{
-    return wrist_controller.enabled ? "ENABLED" : "DISABLED";
-}
-
-static void write_wrist_status(void)
-{
-    char angle[20];
-    char target[20];
-    const char *angle_value = "NA";
-    char response[RESPONSE_MAX];
-
-    if (wrist_controller.angle_valid) {
-        format_tenths(to_tenths(wrist_controller.current_deg), angle, sizeof(angle));
-        angle_value = angle;
-    }
-    format_tenths(to_tenths(wrist_controller.target_deg), target, sizeof(target));
-    (void)snprintf(response, sizeof(response),
-                   "WRIST STATUS STATE=%s ANGLE_DEG=%s TARGET_DEG=%s\r\n",
-                   wrist_state_name(), angle_value, target);
-    bsp_pc_write(response);
-}
-
-static bool wrist_begin(wrist_pending_type_t type, const uint8_t *frame, size_t length,
-                        uint32_t now_ms)
-{
-    if (wrist_controller.pending != WRIST_PENDING_NONE || length == 0u ||
-        !bsp_wrist_send(frame, length)) {
-        return false;
-    }
-    wrist_controller.pending = type;
-    wrist_controller.deadline_ms = now_ms + ARM_WRIST_RESPONSE_TIMEOUT_MS;
-    return true;
-}
-
-static bool wrist_send_simple(wrist_pending_type_t type, uint32_t now_ms)
-{
-    uint8_t frame[8];
-    size_t length = 0u;
-
-    switch (type) {
-    case WRIST_PENDING_ENABLE:
-        length = ky_rs485_build_enable(ARM_WRIST_MOTOR_ID, frame, sizeof(frame));
-        break;
-    case WRIST_PENDING_DISABLE:
-        length = ky_rs485_build_disable(ARM_WRIST_MOTOR_ID, frame, sizeof(frame));
-        break;
-    case WRIST_PENDING_STOP:
-        length = ky_rs485_build_stop(ARM_WRIST_MOTOR_ID, frame, sizeof(frame));
-        break;
-    case WRIST_PENDING_ZERO:
-        length = ky_rs485_build_set_zero(ARM_WRIST_MOTOR_ID, frame, sizeof(frame));
-        break;
-    case WRIST_PENDING_ANGLE:
-        length = ky_rs485_build_read_multi_turn_angle(ARM_WRIST_MOTOR_ID, frame,
-                                                       sizeof(frame));
-        break;
-    default:
-        return false;
-    }
-    return wrist_begin(type, frame, length, now_ms);
-}
-
-static bool wrist_send_goto(float target_deg, uint32_t now_ms)
-{
-    uint8_t frame[WRIST_FRAME_MAX];
-    const int64_t target_centideg = (int64_t)lroundf(target_deg * 100.0f);
-    const size_t length = ky_rs485_build_position(
-        ARM_WRIST_MOTOR_ID, target_centideg, ARM_WRIST_MAX_SPEED_CENTIDEG_PER_SECOND,
-        frame, sizeof(frame));
-
-    if (!wrist_begin(WRIST_PENDING_GOTO, frame, length, now_ms)) {
-        return false;
-    }
-    wrist_controller.target_deg = target_deg;
-    return true;
-}
-
-static void handle_wrist_frames(void)
-{
-    uint8_t frame[WRIST_FRAME_MAX];
-    size_t length;
-    ky_rs485_frame_t parsed;
-    int64_t angle_centideg;
-
-    while (bsp_wrist_take_frame(frame, sizeof(frame), &length)) {
-        if (!ky_rs485_parse_frame(frame, length, &parsed) ||
-            parsed.motor_id != ARM_WRIST_MOTOR_ID ||
-            wrist_controller.pending == WRIST_PENDING_NONE) {
-            continue;
-        }
-        if ((wrist_controller.pending == WRIST_PENDING_ENABLE && parsed.command != 0x88u) ||
-            (wrist_controller.pending == WRIST_PENDING_DISABLE && parsed.command != 0x80u) ||
-            (wrist_controller.pending == WRIST_PENDING_STOP && parsed.command != 0x81u) ||
-            (wrist_controller.pending == WRIST_PENDING_ZERO && parsed.command != 0x95u) ||
-            (wrist_controller.pending == WRIST_PENDING_ANGLE && parsed.command != 0x92u) ||
-            (wrist_controller.pending == WRIST_PENDING_GOTO && parsed.command != 0xA4u)) {
-            continue;
-        }
-        switch (wrist_controller.pending) {
-        case WRIST_PENDING_ENABLE:
-            wrist_controller.enabled = true;
-            bsp_pc_write("OK WRIST_ENABLED\r\n");
-            break;
-        case WRIST_PENDING_DISABLE:
-            wrist_controller.enabled = false;
-            bsp_pc_write("OK WRIST_DISABLED\r\n");
-            break;
-        case WRIST_PENDING_STOP:
-            bsp_pc_write("OK WRIST_STOPPED\r\n");
-            break;
-        case WRIST_PENDING_ZERO:
-            wrist_controller.current_deg = 0.0f;
-            wrist_controller.target_deg = 0.0f;
-            wrist_controller.angle_valid = true;
-            bsp_pc_write("OK WRIST_ZEROED\r\n");
-            break;
-        case WRIST_PENDING_ANGLE:
-            if (!ky_rs485_parse_multi_turn_angle(frame, length, &angle_centideg)) {
-                bsp_pc_write("ERR WRIST_RESPONSE\r\n");
-                break;
-            }
-            wrist_controller.current_deg = (float)angle_centideg / 100.0f;
-            wrist_controller.angle_valid = true;
-            break;
-        case WRIST_PENDING_GOTO:
-            bsp_pc_write("OK WRIST_MOVING\r\n");
-            break;
-        default:
-            break;
-        }
-        wrist_controller.pending = WRIST_PENDING_NONE;
-        write_wrist_status();
-    }
-}
-
-static void tick_wrist_timeout(uint32_t now_ms)
-{
-    if (wrist_controller.pending != WRIST_PENDING_NONE &&
-        (int32_t)(now_ms - wrist_controller.deadline_ms) >= 0) {
-        wrist_controller.pending = WRIST_PENDING_NONE;
-        bsp_pc_write("ERR WRIST_TIMEOUT\r\n");
-    }
-}
-
 static f32c_motor_context_t *command_motor(arm_command_joint_t joint)
 {
     return joint == ARM_COMMAND_JOINT_SHOULDER ? &shoulder_motor : &elbow_motor;
@@ -751,17 +584,11 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
     case ARM_COMMAND_DISABLE:
         lift_controller_stop(&lift_controller, now_ms);
         persist_lift_target();
-        if (wrist_controller.enabled && wrist_controller.pending == WRIST_PENDING_NONE) {
-            (void)wrist_send_simple(WRIST_PENDING_DISABLE, now_ms);
-        }
         report_result(arm_controller_disable(&controller), "OK DISABLED\r\n");
         break;
     case ARM_COMMAND_STOP:
         lift_controller_stop(&lift_controller, now_ms);
         persist_lift_target();
-        if (wrist_controller.enabled && wrist_controller.pending == WRIST_PENDING_NONE) {
-            (void)wrist_send_simple(WRIST_PENDING_STOP, now_ms);
-        }
         report_result(arm_controller_stop(&controller), "OK STOPPED\r\n");
         break;
     case ARM_COMMAND_GOTO:
@@ -900,71 +727,12 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
     case ARM_COMMAND_MAGNET_STATUS:
         write_magnet_status();
         break;
-    case ARM_COMMAND_WRIST_ENABLE:
-        if (wrist_send_simple(WRIST_PENDING_ENABLE, now_ms)) {
-            bsp_pc_write("OK WRIST_ENABLING\r\n");
-        }
-        else {
-            bsp_pc_write(wrist_controller.pending != WRIST_PENDING_NONE ?
-                         "ERR WRIST_BUSY\r\n" : "ERR WRIST_IO\r\n");
-        }
-        break;
-    case ARM_COMMAND_WRIST_DISABLE:
-        if (wrist_send_simple(WRIST_PENDING_DISABLE, now_ms)) {
-            bsp_pc_write("OK WRIST_DISABLING\r\n");
-        }
-        else {
-            bsp_pc_write(wrist_controller.pending != WRIST_PENDING_NONE ?
-                         "ERR WRIST_BUSY\r\n" : "ERR WRIST_IO\r\n");
-        }
-        break;
-    case ARM_COMMAND_WRIST_STOP:
-        if (wrist_send_simple(WRIST_PENDING_STOP, now_ms)) {
-            bsp_pc_write("OK WRIST_STOPPING\r\n");
-        }
-        else {
-            bsp_pc_write(wrist_controller.pending != WRIST_PENDING_NONE ?
-                         "ERR WRIST_BUSY\r\n" : "ERR WRIST_IO\r\n");
-        }
-        break;
-    case ARM_COMMAND_WRIST_STATUS:
-        if (wrist_controller.pending == WRIST_PENDING_NONE &&
-            !wrist_send_simple(WRIST_PENDING_ANGLE, now_ms)) {
-            bsp_pc_write("ERR WRIST_IO\r\n");
-        }
-        break;
-    case ARM_COMMAND_WRIST_ZERO:
-        if (wrist_send_simple(WRIST_PENDING_ZERO, now_ms)) {
-            bsp_pc_write("OK WRIST_ZEROING\r\n");
-        }
-        else {
-            bsp_pc_write(wrist_controller.pending != WRIST_PENDING_NONE ?
-                         "ERR WRIST_BUSY\r\n" : "ERR WRIST_IO\r\n");
-        }
-        break;
-    case ARM_COMMAND_WRIST_GOTO:
-        if (command->wrist_target_deg < ARM_WRIST_MIN_DEG ||
-            command->wrist_target_deg > ARM_WRIST_MAX_DEG) {
-            bsp_pc_write("ERR WRIST_ANGLE_RANGE\r\n");
-        }
-        else if (!wrist_controller.enabled) {
-            bsp_pc_write("ERR WRIST_NOT_ENABLED\r\n");
-        }
-        else if (wrist_send_goto(command->wrist_target_deg, now_ms)) {
-            bsp_pc_write("OK WRIST_COMMANDING\r\n");
-        }
-        else {
-            bsp_pc_write(wrist_controller.pending != WRIST_PENDING_NONE ?
-                         "ERR WRIST_BUSY\r\n" : "ERR WRIST_IO\r\n");
-        }
-        break;
     case ARM_COMMAND_HELP:
         bsp_pc_write("ENABLE | DISABLE | GOTO X Y | STATUS | STOP | "
                      "ZERO PREPARE | ZERO CONFIRM | PID GET JOINT | "
                      "PID SET JOINT LOOP KP|KI VALUE | "
                      "PID SAVE JOINT CONFIRM | LIFT UP|DOWN|STOP|STATUS | "
-                     "LIFT HEIGHT MM | MAGNET ON|OFF|STATUS | "
-                     "WRIST ENABLE|DISABLE|STOP|STATUS|ZERO|GOTO DEG | HELP\r\n");
+                     "LIFT HEIGHT MM | MAGNET ON|OFF|STATUS | HELP\r\n");
         break;
     default:
         bsp_pc_write("ERR INVALID_COMMAND\r\n");
@@ -1062,9 +830,7 @@ int main(void)
         handle_pc_lines(now_ms);
         handle_motor_frames(&shoulder_motor, ARM_JOINT_SHOULDER, now_ms);
         handle_motor_frames(&elbow_motor, ARM_JOINT_ELBOW, now_ms);
-        handle_wrist_frames();
         tick_pid_timeouts(now_ms);
-        tick_wrist_timeout(now_ms);
         before = arm_controller_state(&controller);
         if (!any_pid_operation_active()) {
             arm_controller_tick(&controller, now_ms);

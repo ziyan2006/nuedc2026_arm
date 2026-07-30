@@ -105,7 +105,7 @@ test('serial session opens, parses a line, writes, and closes a port', async () 
 
   await session.connect(fakePort);
   assert.equal(session.connected, true);
-  assert.equal(fakePort.openOptions.baudRate, 9600);
+  assert.equal(fakePort.openOptions.baudRate, 115200);
   session.send('STATUS');
   await session.whenIdle();
   inputController.enqueue(new TextEncoder().encode('STATUS READY X=1 Y=2 J1=3 J2=4 FAULT=0\r\n'));

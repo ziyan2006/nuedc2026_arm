@@ -30,13 +30,6 @@ $targets = @(
         )
     }
     @{
-        Name = 'ky_rs485_protocol'
-        Sources = @(
-            'tests\host\test_ky_rs485_protocol.c'
-            'firmware\App\Src\ky_rs485_protocol.c'
-        )
-    }
-    @{
         Name = 'lift_controller'
         Sources = @(
             'tests\host\test_lift_controller.c'

@@ -41,7 +41,6 @@ $sources = @(
     Get-ChildItem -LiteralPath (Join-Path $repoRoot 'firmware\Core\Src') -File -Filter '*.c'
     Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\misc.c')
     Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_dma.c')
-    Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_exti.c')
     Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_flash.c')
     Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_gpio.c')
     Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_rcc.c')

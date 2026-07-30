@@ -27,10 +27,8 @@ $projectSources = @(
 $supportSources = @(
     'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\misc.c',
     'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_dma.c',
-    'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_exti.c',
     'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_gpio.c',
     'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_rcc.c',
-    'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_tim.c',
     'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_usart.c'
 ) | ForEach-Object { Get-Item -LiteralPath (Join-Path $repoRoot $_) }
 

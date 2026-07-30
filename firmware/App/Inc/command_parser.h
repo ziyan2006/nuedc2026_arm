@@ -24,12 +24,6 @@ typedef enum {
     ARM_COMMAND_MAGNET_ON,
     ARM_COMMAND_MAGNET_OFF,
     ARM_COMMAND_MAGNET_STATUS,
-    ARM_COMMAND_WRIST_ENABLE,
-    ARM_COMMAND_WRIST_DISABLE,
-    ARM_COMMAND_WRIST_STOP,
-    ARM_COMMAND_WRIST_STATUS,
-    ARM_COMMAND_WRIST_ZERO,
-    ARM_COMMAND_WRIST_GOTO,
     ARM_COMMAND_HELP
 } arm_command_type_t;
 
@@ -53,7 +47,6 @@ typedef struct {
     arm_command_pid_field_t pid_field;
     uint8_t pid_value;
     float lift_height_mm;
-    float wrist_target_deg;
 } arm_command_t;
 
 bool command_parse(const char *line, arm_command_t *command);

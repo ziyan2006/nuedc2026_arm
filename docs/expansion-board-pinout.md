@@ -1,20 +1,20 @@
 # 二自由度机械臂扩展板引脚与接口清单
 
-> 适用版本：当前 `STM32F103C8T6` 固件、两台 WHEELTEC F32C 电机、三路 `115200 8N1` TTL 串口架构。
+> 适用版本：当前 `STM32F103C8T6` 固件、两台 WHEELTEC F32C 电机、三路 `115200 8N1` TTL 串口架构。本文同时记录闭环步进升降与腕部 CAN 的**硬件预留**；两者均未进入当前烧录固件。
 
 ## 1. 已占用的 MCU 引脚
 
 | MCU 引脚 | 外设 | 方向（相对 MCU） | 网络名建议 | 连接对象 |
 | --- | --- | --- | --- | --- |
-| PA9 | USART1_TX | 输出 | `WRIST_485_DI` | MAX3485 / SP3485 `DI` |
-| PA10 | USART1_RX | 输入 | `WRIST_485_RO` | MAX3485 / SP3485 `RO` |
-| PA1 | GPIO | 输出 | `WRIST_485_DIR` | MAX3485 / SP3485 `DE` 与 `/RE` |
-| PB8 | 软件 UART TX | 输出 | `HOST_TX_3V3` | USB-TTL / CH340 的 RX，9600 8N1 |
-| PB9 | 软件 UART RX | 输入 | `HOST_RX_3V3` | USB-TTL / CH340 的 TX，9600 8N1 |
+| PA9 | USART1_TX | 输出 | `HOST_TX_3V3` | USB-TTL / CH340 的 RX |
+| PA10 | USART1_RX | 输入 | `HOST_RX_3V3` | USB-TTL / CH340 的 TX |
 | PA2 | USART2_TX | 输出 | `SHOULDER_RX` | 肩部 F32C 的 RX（针 3） |
 | PA3 | USART2_RX | 输入 | `SHOULDER_TX` | 肩部 F32C 的 TX（针 1） |
 | PB10 | USART3_TX | 输出 | `ELBOW_RX` | 肘部 F32C 的 RX（针 3） |
 | PB11 | USART3_RX | 输入 | `ELBOW_TX` | 肘部 F32C 的 TX（针 1） |
+| PA0 | TIM2_CH1 | 输出 | `LIFT_SERVO_PWM` | 当前：270° 升降舵机 PWM；升级后可复用为步进 `STP` |
+| PB5 | GPIO | 输出 | `MAGNET_EN` | 电磁铁 MOSFET / 继电器驱动，高电平吸附 |
+| PB6 / PB7 | I2C1 | 双向 | `VISION_SCL` / `VISION_SDA` | 视觉模块预留接口，当前未初始化 |
 
 - 三个 UART 均固定为 `115200 baud, 8 data bits, no parity, 1 stop bit`。
 - F32C 串口为 `TTL 3.3 V`，不得对 PA2、PA3、PB10、PB11 施加 5 V 逻辑电平。
@@ -42,8 +42,8 @@
 | 建议针序 | 网络名 | 说明 |
 | --- | --- | --- |
 | 1 | `GND` | 必须与 STM32、两个 F32C、电机电源共地 |
-| 2 | `HOST_RX_3V3` | 接 USB-TTL 的 TX（PB9） |
-| 3 | `HOST_TX_3V3` | 接 USB-TTL 的 RX（PB8） |
+| 2 | `HOST_RX_3V3` | 接 USB-TTL 的 TX |
+| 3 | `HOST_TX_3V3` | 接 USB-TTL 的 RX |
 | 4 | `3V3` | 可选，仅作逻辑参考；不要用作电机供电 |
 
 ### SWD `J_SWD`
@@ -59,23 +59,32 @@
 
 ## 4. 推荐预留扩展接口
 
-当前固件未使用 ADC、硬件定时器、I2C、SPI 或 CAN。以下引脚适合作为扩展板接口，实际启用前再在固件中初始化。
+当前固件未使用 ADC、I2C、SPI 或 CAN；`PA0/TIM2_CH1` 已用于舵机 PWM。以下引脚适合作为扩展板接口，实际启用前再在固件中初始化。
 
 | 接口 | 引脚 | 推荐用途 |
 | --- | --- | --- |
-| `J_I2C1` | PB6 `SCL`、PB7 `SDA`、3V3、GND | IMU、末端传感器、I/O 扩展；上拉电阻做成可选焊盘 |
-| `J_SPI1` | PA4 `NSS`、PA5 `SCK`、PA6 `MISO`、PA7 `MOSI`、3V3、GND | 显示屏、无线模块、外部 ADC |
+| `J_STEPPER_LIFT` | PA0 `STP`、PA1 `DIR`、PA4 `EN`、PA5 `LOW_LIMIT`、PA6 `HIGH_LIMIT`、3V3、GND | PD42S1 TTL 光耦版预留；切换后 PA0 不再输出舵机 PWM |
+| `J_CAN_WRIST` | PA12 `CAN_TX`、PA11 `CAN_RX`、3V3、GND、CANH、CANL | MS4005 腕部 CAN 预留；板上配置 3.3 V CAN 收发器和可选终端电阻 |
+| `J_I2C1` | PB6 `SCL`、PB7 `SDA`、3V3、GND | 视觉模块、IMU、I/O 扩展；上拉电阻做成可选焊盘 |
+| `J_SPI1` | PA4 `NSS`、PA5 `SCK`、PA6 `MISO`、PA7 `MOSI`、3V3、GND | 仅在不启用步进升降预留时可复用 |
 | `J_SPI2` | PB12 `NSS`、PB13 `SCK`、PB14 `MISO`、PB15 `MOSI`、3V3、GND | 第二组高速外设 |
-| `J_AUX_ADC_PWM` | PA0、PA1、PB0、PB1、3V3、GND | 限位开关、模拟量、PWM、附加执行器 |
-| `J_AUX_GPIO` | PB5、PB8、PB9、PC13、3V3、GND | 通用 I/O、状态灯、按键；PC13 在常见 Blue Pill 模块上通常连接板载 LED |
+| `J_AUX_ADC_GPIO` | PB0、PB1、PB8、PB9、PC13、3V3、GND | 通用 I/O、模拟量、状态灯、按键；PC13 在常见 Blue Pill 模块上通常连接板载 LED |
 
 PA8 也可预留为通用/PWM 引脚，但避免与外部时钟输出或后续定时器方案冲突。PC14、PC15 仅在不使用低速外部晶振时再考虑复用。
+
+### 步进升降驱动接线
+
+PD42S1 TTL 光耦版使用共阳、低有效逻辑：`3.3V → COM`，`PA0 → STP`，`PA1 → DIR`，`PA4 → EN`。`STP` 平时为高电平，低脉冲产生一步；`EN` 高电平失能、低电平使能。上、下限位建议采用 NC 开关，接为 `3.3V → 开关 → PA5/PA6` 并将 MCU 输入下拉：正常或断线状态均可检测为低电平。丝杆到货并确定导程、传动比、有效行程前，不应定义高度 mm 的固定脉冲换算。
+
+### 腕部 CAN 接线
+
+`PA12` 与 `PA11` 只连接到 3.3 V CAN 收发器的逻辑侧，不可直接连接 CANH/CANL。收发器总线侧连接腕部电机 `H/L`，并保留公共地；总线两端共两个 `120 Ω` 终端，终端是否焊接须先确认电机端是否内置。当前只完成引脚预留，没有 CAN 协议或控制功能。
 
 ## 5. 电源与布线约束
 
 1. **电机电源**：每台 F32C 输入范围 `8–15 V`、最大工作电流 `1.5 A`；两台合计按至少 `3 A` 计算，建议输入端子、保险丝、开关和主干走线按 `5 A` 余量设计。
 2. **逻辑电源隔离**：STM32 的 `3V3/5V` 只供逻辑；绝不通过其引脚向 F32C 的 `VIN` 供电。
-3. **公共地**：主机 USB-TTL、STM32、肩部电机、肘部电机必须共地；电机大电流回路应靠近电源端闭合，不要穿过 MCU/串口地回路。
+3. **公共地**：主机 USB-TTL、STM32、肩部电机、肘部电机、舵机/步进驱动、电磁铁及 CAN 收发器必须共地；电机大电流回路应靠近电源端闭合，不要穿过 MCU/串口地回路。
 4. **保护建议**：每个电机接口附近预留电解储能电容、`100 nF` 陶瓷电容、适配 `15 V` 上限的 TVS 焊盘，以及每路电机电源的独立保险丝或可恢复保险丝位置。
 5. **串口信号完整性**：电机线缆较长时，在 PA2、PB10 的 TX 端预留 `22–47 Ω` 串联电阻；每个外接接口至少带一根 GND。
 6. **急停**：软件 `STOP` 不能替代物理断电。扩展板应预留物理急停/总电机电源断开链路，至少切断两个 F32C 的 `VIN`。
@@ -86,6 +95,8 @@ PA8 也可预留为通用/PWM 引脚，但避免与外部时钟输出或后续�
 - [ ] 肩部、肘部均使用独立 4 针 F32C 接口，且 TX/RX 已交叉。
 - [ ] 两路 `VIN` 不经过 STM32 开发板或 USB-TTL 的供电路径。
 - [ ] 所有 UART 均为 3.3 V TTL，未放入 5 V 电平转换器。
+- [ ] 若装配步进升降，已确认 PA0 不再并联舵机信号，PD42S1 `COM` 接 3.3 V，且两只 NC 限位已做断线测试。
+- [ ] 若装配腕部 CAN，PA11/PA12 只接收发器逻辑侧，CANH/CANL 终端总数为两个。
 - [ ] `J_SWD`、`BOOT0`、`NRST` 均保留，量产后仍可救砖。
 - [ ] 高电流电机电源与 PA2/PA3/PB10/PB11 串口线分区走线。
 - [ ] 电机插座实际针号、缺口方向和线束针 1 已用万用表/实物复核。

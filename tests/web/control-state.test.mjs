@@ -114,23 +114,6 @@ test('PID feedback is retained independently for shoulder and elbow', () => {
   assert.equal(state.pid.ELBOW.speedKi, 8);
 });
 
-test('wrist status is retained independently from arm telemetry', () => {
-  const state = reduceFirmwareEvent(createControlState(), {
-    kind: 'wrist-status',
-    state: 'ENABLED',
-    angleDeg: -45.5,
-    targetDeg: 90,
-  });
-
-  assert.deepEqual(state.wrist, {
-    state: 'ENABLED',
-    angleDeg: -45.5,
-    targetDeg: 90,
-  });
-  assert.equal(state.j1, null);
-  assert.equal(state.j2, null);
-});
-
 test('READY without joint telemetry cannot select or confirm a target', () => {
   const state = {
     ...createControlState(),

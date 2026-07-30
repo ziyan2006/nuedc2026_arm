@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="STM32F103 二自由度机械臂控制系统的离线操作手册与主机串口、蓝牙协议。">
+  <meta name="description" content="STM32F103 二自由度机械臂控制系统的离线操作手册、当前接线和升级接口规划。">
   <link rel="icon" href="data:,">
   <title>STM32F103 二自由度机械臂控制系统 · 操作手册</title>
   <style>
@@ -142,11 +142,11 @@
   <header class="hero">
     <p class="eyebrow">Offline operation manual · Windows / STM32F103</p>
     <h1>二自由度机械臂控制系统</h1>
-    <p>STM32F103 + 双 F32C 无刷电机 + 升降舵机 + 末端电磁铁。本文档覆盖接线、烧录、网页控制、主机串口协议和现场故障排查。</p>
+    <p>当前稳定版本：STM32F103 + 双 F32C 无刷电机 + 270° 升降舵机 + 末端电磁铁。本文档覆盖接线、烧录、网页控制、主机串口协议、升级接口规划和现场故障排查。</p>
     <div class="hero-meta">
       <span>连杆 122.69 mm × 2</span>
       <span>最大半径 245.38 mm</span>
-      <span>主机串口 / BLE 115200 8N1</span>
+      <span>推荐主机串口 115200 8N1</span>
       <span>默认安全状态：失能</span>
     </div>
   </header>
@@ -155,6 +155,7 @@
     <nav aria-label="文档目录">
       <strong>目录</strong>
       <a href="#overview">系统概览</a>
+      <a href="#roadmap">版本状态</a>
       <a href="#hardware">硬件与接线</a>
       <a href="#build">构建与烧录</a>
       <a href="#web">网页控制台</a>
@@ -186,6 +187,22 @@
         </ul>
       </section>
 
+      <section id="roadmap">
+        <h2><a class="anchor" href="#roadmap">版本状态与下一步</a></h2>
+        <div class="callout ok"><strong>当前实机基线：</strong>两关节 F32C、270° 升降舵机和末端电磁铁已进入烧录固件。先前试验性的腕部 RS-485 控制已移除：MS4005 端子为 <code>H/L</code>，应按 CAN 版本规划，不能复用 RS-485 收发器和协议。</div>
+        <div class="table-wrap">
+          <table>
+            <caption>后续升级计划（尚未实现）</caption>
+            <thead><tr><th>规划项</th><th>预留资源</th><th>当前状态</th><th>实施前提</th></tr></thead>
+            <tbody>
+              <tr><td>闭环步进升降</td><td>PA0 脉冲、PA1 方向、PA4 使能、PA5/PA6 限位</td><td>仅接口规划；PA0 当前仍是舵机 PWM</td><td>确定丝杆导程、传动比、有效行程并标定脉冲/mm</td></tr>
+              <tr><td>MS4005 腕部 CAN</td><td>PA12 CAN_TX、PA11 CAN_RX</td><td>仅接口规划；无腕部命令或网页控件</td><td>接入 3.3 V CAN 收发器，确认实物协议、波特率和终端电阻</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>扩展板可以同时预留两组接口，但在切换到对应新固件前，不能把步进驱动或 CAN 收发器当作当前可工作的功能。</p>
+      </section>
+
       <section id="hardware">
         <h2><a class="anchor" href="#hardware">硬件与接线</a></h2>
         <div class="table-wrap">
@@ -193,11 +210,8 @@
             <caption>STM32 引脚分配</caption>
             <thead><tr><th>功能</th><th>引脚</th><th>外部连接</th><th>说明</th></tr></thead>
             <tbody>
-              <tr><td>腕部 RS-485 TX</td><td>PA9 / USART1_TX</td><td>MAX3485 / SP3485 DI</td><td>腕部控越电机，115200 8N1</td></tr>
-              <tr><td>腕部 RS-485 RX</td><td>PA10 / USART1_RX</td><td>MAX3485 / SP3485 RO</td><td>腕部角度与命令回复</td></tr>
-              <tr><td>腕部 RS-485 方向</td><td>PA1</td><td>MAX3485 / SP3485 DE 与 /RE</td><td>高发送、低接收</td></tr>
-              <tr><td>主机串口 TX</td><td>PB8 / 软件 UART</td><td>USB-TTL / CH340 RX</td><td>网页命令与状态输出，9600 8N1</td></tr>
-              <tr><td>主机串口 RX</td><td>PB9 / 软件 UART</td><td>USB-TTL / CH340 TX</td><td>命令输入，9600 8N1</td></tr>
+              <tr><td>主机串口 TX</td><td>PA9 / USART1_TX</td><td>USB-TTL / CH340 RX；或 DX-BT24 RX</td><td>网页命令与状态输出</td></tr>
+              <tr><td>主机串口 RX</td><td>PA10 / USART1_RX</td><td>USB-TTL / CH340 TX；或 DX-BT24 TX</td><td>命令输入</td></tr>
               <tr><td>肩部 F32C TX</td><td>PA2 / USART2_TX</td><td>肩部 RX（针 3）</td><td>TTL 3.3 V，115200 8N1</td></tr>
               <tr><td>肩部 F32C RX</td><td>PA3 / USART2_RX</td><td>肩部 TX（针 1）</td><td>角度反馈回传</td></tr>
               <tr><td>肘部 F32C TX</td><td>PB10 / USART3_TX</td><td>肘部 RX（针 3）</td><td>TTL 3.3 V，115200 8N1</td></tr>
@@ -205,6 +219,8 @@
               <tr><td>升降舵机 PWM</td><td>PA0 / TIM2_CH1</td><td>舵机信号线</td><td>50 Hz PWM，工作角度 210°～270°</td></tr>
               <tr><td>末端电磁铁</td><td>PB5</td><td>MOSFET / 继电器驱动输入</td><td>高电平吸附，上电默认低电平</td></tr>
               <tr><td>预留 I²C</td><td>PB6 / PB7</td><td>视觉模块 SCL / SDA</td><td>当前未被固件占用</td></tr>
+              <tr><td>预留步进升降</td><td>PA0 / PA1 / PA4 / PA5 / PA6</td><td>PD42S1 的 STP / DIR / EN / 下限位 / 上限位</td><td>与当前 PA0 舵机 PWM 互斥；仅升级后使用</td></tr>
+              <tr><td>预留腕部 CAN</td><td>PA12 / PA11</td><td>3.3 V CAN 收发器 TXD / RXD</td><td>PA12 为 CAN_TX，PA11 为 CAN_RX；仅升级后使用</td></tr>
             </tbody>
           </table>
         </div>
@@ -213,14 +229,17 @@
         </div>
         <ul>
           <li>电机使用独立 <code>8～15 V</code> 电源；不得由 STM32 的 <code>5 V</code> 或 <code>3.3 V</code> 引脚供电。</li>
-          <li>STM32、CH340、两个电机、舵机电源和电磁铁电源必须共地。</li>
-          <li>肩、肘和 USB-TTL 使用 <strong>3.3 V TTL</strong>；腕部必须通过 MAX3485 / SP3485 的 RS-485 A/B 差分总线连接。</li>
+          <li>STM32、CH340、两个电机、舵机/步进驱动、电磁铁和后续 CAN 收发器必须共地。</li>
+          <li>所有 UART 都是 <strong>3.3 V TTL</strong>，不能直接接 5 V 逻辑电平。</li>
         </ul>
+        <h3>步进与腕部扩展预留</h3>
+        <p>PD42S1 TTL 光耦版采用共阳、低有效接线：<code>COM → 3.3 V</code>、<code>PA0 → STP</code>、<code>PA1 → DIR</code>、<code>PA4 → EN</code>，并与 MCU 共地。STP 默认高电平、低脉冲产生一步；EN 高电平失能、低电平使能。上、下限位建议使用常闭（NC）开关接入 PA5/PA6。该方案尚未写入当前固件，并且 PA0 不能同时接舵机和步进驱动。</p>
+        <p>腕部 MS4005 需经 <code>SN65HVD230</code> 或同类 3.3 V CAN 收发器连接：<code>PA12 → TXD/D</code>、<code>PA11 ← RXD/R</code>、收发器 <code>CANH/CANL → 电机 H/L</code>。总线保持公共地，并且仅在两端保留两个 <code>120 Ω</code> 终端；先确认电机是否内置终端。当前无 CAN 初始化、腕部协议或控制页面。</p>
       </section>
 
       <section id="build">
         <h2><a class="anchor" href="#build">构建、烧录与验证</a></h2>
-        <p>需要 Windows、STM32CubeIDE 1.17、ST-Link、Node.js，以及支持 Web Serial 的 Chrome 或 Edge。</p>
+        <p>需要 Windows、STM32CubeIDE 1.17、ST-Link、Node.js，以及支持 Web Serial 的 Chrome 或 Edge；网页也保留可选 Web Bluetooth 连接实现。</p>
         <h3>构建 Release 固件</h3>
         <pre><code>pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre>
         <p>产物输出到 <code>build\cubeide\Release\</code>：<code>ArmController.elf</code>、<code>ArmController.hex</code> 和 <code>ArmController.bin</code>。</p>
@@ -236,7 +255,7 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
         <h2><a class="anchor" href="#web">网页控制台</a></h2>
         <ol>
           <li>双击根目录 <code>start_ui.bat</code>，浏览器打开 <code>http://localhost:8765</code>。</li>
-          <li>关闭其他占用 CH340 串口的程序；USB-TTL 接到 <code>PB8/PB9</code>，设置为 <code>9600 8N1</code> 后点击“连接 USB 串口”。</li>
+          <li>推荐 USB-TTL / CH340：关闭其他占用 CH340 串口的程序后点击“连接 USB 串口”。若已独立配置并验证 DX-BT24，可使用“连接蓝牙 BT24”。</li>
           <li>确认状态更新后，保持电机失能并人工摆直机械臂，完成零位标定。</li>
           <li>点击“使能”，等待 <code>OK ENABLED</code>；点击工作空间选择目标，在浮动确认面板中确认后才会发送移动命令。</li>
           <li>升降卡片支持按住上下运动；电磁铁卡片支持吸附/释放。结束后点击“失能”。</li>
@@ -251,8 +270,8 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
           <table>
             <caption>传输约定</caption>
             <tbody>
-              <tr><th>物理接口</th><td>软件 UART：PB8 TX、PB9 RX，经 USB-TTL / CH340 连接电脑</td></tr>
-              <tr><th>串口格式</th><td><code>9600 8N1</code>，无硬件流控</td></tr>
+              <tr><th>物理接口</th><td>USART1：PA9 TX、PA10 RX；当前推荐 USB-TTL / CH340 直连。网页保留可选 DX-BT24 BLE 透明串口连接实现。</td></tr>
+              <tr><th>串口格式</th><td><code>115200 8N1</code>，无硬件流控</td></tr>
               <tr><th>编码与结束符</th><td>ASCII 文本；命令使用 <code>LF</code>、<code>CR</code> 或 <code>CRLF</code> 结束；回复使用 <code>CRLF</code></td></tr>
               <tr><th>大小写与空白</th><td>命令不区分大小写，命令词之间允许一个或多个空格</td></tr>
               <tr><th>模型</th><td>一行一条命令。部分操作先返回“进行中”行，再异步返回完成、状态或错误行。</td></tr>
@@ -281,9 +300,6 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>LIFT HEIGHT &lt;MM&gt;</td><td>MM ≥ 0</td><td>仅记录网页输入的高度占位值；尚未建立“高度 mm → 舵机角度”的机械标定。</td></tr>
               <tr><td>MAGNET ON / MAGNET OFF</td><td>任意</td><td>令 PB5 高/低电平，返回电磁铁状态行。</td></tr>
               <tr><td>MAGNET STATUS</td><td>任意</td><td>查询电磁铁状态。</td></tr>
-              <tr><td>WRIST ENABLE / WRIST DISABLE</td><td>任意</td><td>使能 / 失能 ID=1 的控越 RS-485 腕部电机。</td></tr>
-              <tr><td>WRIST STOP / WRIST STATUS / WRIST ZERO</td><td>任意</td><td>停止腕部 / 查询多圈角度 / 将当前位置设为 RAM 零点。</td></tr>
-              <tr><td>WRIST GOTO &lt;DEG&gt;</td><td>腕部已使能，-360°～360°</td><td>以 180°/s 上限发送多圈位置命令。</td></tr>
               <tr><td>HELP</td><td>任意</td><td>返回固件支持命令的简表。</td></tr>
             </tbody>
           </table>
@@ -303,7 +319,6 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>PID JOINT=&lt;...&gt; SPEED_KP=&lt;N&gt; SPEED_KI=&lt;N&gt; POSITION_KP=&lt;N&gt; POSITION_KI=&lt;N&gt;</td><td>PID 读取或回读结果。</td></tr>
               <tr><td>LIFT STATUS MOTION=&lt;UP|DOWN|STOPPED&gt; ACTIVE=&lt;0|1&gt; PULSE_US=&lt;N&gt; TARGET_DEG=&lt;N&gt; HEIGHT_MM=&lt;N|NA&gt;</td><td><code>ACTIVE=1</code> 表示正在输出 PWM；运动停止但 ACTIVE=1 表示舵机保持当前位置。</td></tr>
               <tr><td>MAGNET STATUS ACTIVE=&lt;0|1&gt;</td><td><code>1</code> 为 PB5 高电平吸附，<code>0</code> 为低电平释放。</td></tr>
-              <tr><td>WRIST STATUS STATE=&lt;ENABLED|DISABLED&gt; ANGLE_DEG=&lt;N|NA&gt; TARGET_DEG=&lt;N&gt;</td><td>腕部使能状态、多圈角度和目标角度；角度单位 °。</td></tr>
             </tbody>
           </table>
         </div>
@@ -321,8 +336,6 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>ERR PID_REQUIRES_DISABLED / ERR PID_BUSY</td><td>失能后再调参；等待当前 PID 通信完成。</td></tr>
               <tr><td>ERR PID_VERIFY_FAILED</td><td>回读值与期望值不同；不要保存，先排查 F32C 通信与参数。</td></tr>
               <tr><td>ERR LIFT_INVALID_HEIGHT / ERR INVALID_COMMAND</td><td>检查参数和命令语法。</td></tr>
-              <tr><td>ERR WRIST_BUSY / ERR WRIST_TIMEOUT / ERR WRIST_RESPONSE</td><td>检查腕部 A/B、共地、RS-485 收发器方向和电机 ID。</td></tr>
-              <tr><td>ERR WRIST_NOT_ENABLED / ERR WRIST_ANGLE_RANGE</td><td>先使能腕部，且目标必须在 -360°～360° 内。</td></tr>
             </tbody>
           </table>
         </div>

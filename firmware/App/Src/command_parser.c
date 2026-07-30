@@ -120,7 +120,6 @@ bool command_parse(const char *line, arm_command_t *command)
     command->pid_field = ARM_COMMAND_PID_SPEED_KP;
     command->pid_value = 0u;
     command->lift_height_mm = 0.0f;
-    command->wrist_target_deg = 0.0f;
 
     if (token_count == 1u && strcmp(tokens[0], "ENABLE") == 0) {
         command->type = ARM_COMMAND_ENABLE;
@@ -195,31 +194,6 @@ bool command_parse(const char *line, arm_command_t *command)
     else if (token_count == 2u && strcmp(tokens[0], "MAGNET") == 0 &&
              strcmp(tokens[1], "STATUS") == 0) {
         command->type = ARM_COMMAND_MAGNET_STATUS;
-    }
-    else if (token_count == 2u && strcmp(tokens[0], "WRIST") == 0 &&
-             strcmp(tokens[1], "ENABLE") == 0) {
-        command->type = ARM_COMMAND_WRIST_ENABLE;
-    }
-    else if (token_count == 2u && strcmp(tokens[0], "WRIST") == 0 &&
-             strcmp(tokens[1], "DISABLE") == 0) {
-        command->type = ARM_COMMAND_WRIST_DISABLE;
-    }
-    else if (token_count == 2u && strcmp(tokens[0], "WRIST") == 0 &&
-             strcmp(tokens[1], "STOP") == 0) {
-        command->type = ARM_COMMAND_WRIST_STOP;
-    }
-    else if (token_count == 2u && strcmp(tokens[0], "WRIST") == 0 &&
-             strcmp(tokens[1], "STATUS") == 0) {
-        command->type = ARM_COMMAND_WRIST_STATUS;
-    }
-    else if (token_count == 2u && strcmp(tokens[0], "WRIST") == 0 &&
-             strcmp(tokens[1], "ZERO") == 0) {
-        command->type = ARM_COMMAND_WRIST_ZERO;
-    }
-    else if (token_count == 3u && strcmp(tokens[0], "WRIST") == 0 &&
-             strcmp(tokens[1], "GOTO") == 0 &&
-             parse_finite_float(tokens[2], &command->wrist_target_deg)) {
-        command->type = ARM_COMMAND_WRIST_GOTO;
     }
     else if (token_count == 3u && strcmp(tokens[0], "GOTO") == 0 &&
              parse_finite_float(tokens[1], &command->x_mm) &&
