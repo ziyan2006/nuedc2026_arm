@@ -34,6 +34,31 @@ test('magnet status is retained independently of arm enable state', () => {
   assert.equal(state.magnet.active, true);
 });
 
+test('stepper lift telemetry preserves reference, target, and limit state', () => {
+  const state = reduceFirmwareEvent(createControlState(), {
+    kind: 'lift-status',
+    motion: 'STOPPED',
+    active: false,
+    limitsEnabled: true,
+    reference: 'TOP',
+    endpoint: 'BOTTOM',
+    positionSteps: 0,
+    targetSteps: 0,
+    rateHz: 0,
+    lowerLimitActive: true,
+    upperLimitActive: false,
+    heightMm: null,
+  });
+
+  assert.equal(state.lift.reference, 'TOP');
+  assert.equal(state.lift.endpoint, 'BOTTOM');
+  assert.equal(state.lift.positionSteps, 0);
+  assert.equal(state.lift.targetSteps, 0);
+  assert.equal(state.lift.rateHz, 0);
+  assert.equal(state.lift.lowerLimitActive, true);
+  assert.equal(state.lift.upperLimitActive, false);
+});
+
 test('fresh READY status permits a valid target but not zero preparation', () => {
   let state = {
     ...createControlState(),

@@ -52,8 +52,16 @@ int main(void)
     ASSERT_EQ_INT(ARM_COMMAND_LIFT_DOWN, command.type);
     ASSERT_TRUE(command_parse("LIFT STOP", &command));
     ASSERT_EQ_INT(ARM_COMMAND_LIFT_STOP, command.type);
+    ASSERT_TRUE(command_parse("lift home", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_LIFT_HOME, command.type);
     ASSERT_TRUE(command_parse("LIFT STATUS", &command));
     ASSERT_EQ_INT(ARM_COMMAND_LIFT_STATUS, command.type);
+    ASSERT_TRUE(command_parse("LIFT REFERENCE TOP", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_LIFT_REFERENCE_TOP, command.type);
+    ASSERT_TRUE(command_parse("LIFT GO TOP", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_LIFT_GO_TOP, command.type);
+    ASSERT_TRUE(command_parse("lift go bottom", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_LIFT_GO_BOTTOM, command.type);
     ASSERT_TRUE(command_parse("LIFT HEIGHT 42.5", &command));
     ASSERT_EQ_INT(ARM_COMMAND_LIFT_HEIGHT, command.type);
     ASSERT_NEAR(42.5f, command.lift_height_mm, 0.001f);
@@ -73,6 +81,8 @@ int main(void)
     ASSERT_TRUE(!command_parse("PID SAVE SHOULDER", &command));
     ASSERT_TRUE(!command_parse("PID GET WRIST", &command));
     ASSERT_TRUE(!command_parse("LIFT", &command));
+    ASSERT_TRUE(!command_parse("LIFT REFERENCE BOTTOM", &command));
+    ASSERT_TRUE(!command_parse("LIFT GO MIDDLE", &command));
     ASSERT_TRUE(!command_parse("LIFT HEIGHT nan", &command));
     ASSERT_TRUE(!command_parse("LIFT SIDEWAYS", &command));
     ASSERT_TRUE(!command_parse("MAGNET", &command));

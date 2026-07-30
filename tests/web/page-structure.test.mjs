@@ -26,9 +26,9 @@ const requiredIds = [
   'pidPositionKiApplyButton',
   'pidSaveButton',
   'pidStatus',
-  'liftHeightInput',
-  'liftUpButton',
-  'liftDownButton',
+  'liftReferenceTopButton',
+  'liftMoveTopButton',
+  'liftMoveBottomButton',
   'liftStatus',
   'magnetOnButton',
   'magnetOffButton',
@@ -90,8 +90,8 @@ test('application source includes all safety commands and lifecycle hooks', asyn
   ].join('\n');
   for (const marker of [
     'ENABLE', 'DISABLE', 'STOP', 'STATUS', 'ZERO PREPARE', 'ZERO CONFIRM',
-    'PID GET', 'PID SET', 'PID SAVE', 'LIFT UP', 'LIFT DOWN', 'LIFT STOP',
-    'LIFT HEIGHT', 'MAGNET ON', 'MAGNET OFF', 'MAGNET STATUS', 'pointerdown', 'pointerup', 'pointercancel', 'window.confirm',
+    'PID GET', 'PID SET', 'PID SAVE', 'LIFT REFERENCE TOP', 'LIFT GO TOP', 'LIFT GO BOTTOM', 'LIFT STOP',
+    'MAGNET ON', 'MAGNET OFF', 'MAGNET STATUS', 'window.confirm',
     'visibilitychange', 'beforeunload', 'navigator.serial.getPorts', 'navigator.bluetooth',
   ]) {
     assert.ok(source.includes(marker), `missing app marker: ${marker}`);

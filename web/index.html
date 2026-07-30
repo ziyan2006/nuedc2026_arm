@@ -46,16 +46,13 @@
       <section class="lift-section">
         <div class="section-heading">
           <h2>整体升降</h2>
-          <span>PA0 · 270°</span>
+          <span>PA0 · PD42S1</span>
         </div>
-        <p class="warning-copy">目标高度尚未标定，仅记录数值。按住按钮时舵机平滑移动，松开后保持当前位置。</p>
-        <label class="lift-height-label" for="liftHeightInput">
-          目标高度（mm）
-          <input id="liftHeightInput" type="number" min="0" max="10000" step="0.1" inputmode="decimal" placeholder="未标定" disabled>
-        </label>
+        <p class="warning-copy">无机械限位的临时两档模式：每次上电后，先在失能状态手动置于最高点，再确认参考。自动范围为 4000～40000 脉冲，最低点预留 5 mm；任意停止会清除参考。</p>
         <div class="lift-hold-actions">
-          <button id="liftUpButton" class="success" disabled>按住上升 ▲</button>
-          <button id="liftDownButton" disabled>按住下降 ▼</button>
+          <button id="liftReferenceTopButton" class="warning" disabled>确认已在最高点</button>
+          <button id="liftMoveTopButton" class="success" disabled>升至最高点 ▲</button>
+          <button id="liftMoveBottomButton" disabled>降至最低点 ▼</button>
         </div>
         <output id="liftStatus" class="lift-status" aria-live="polite">未读取升降状态</output>
       </section>

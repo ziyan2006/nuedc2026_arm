@@ -1,6 +1,6 @@
 # 二自由度机械臂扩展板引脚与接口清单
 
-> 适用版本：当前 `STM32F103C8T6` 固件、两台 WHEELTEC F32C 电机、三路 `115200 8N1` TTL 串口架构。本文同时记录闭环步进升降与腕部 CAN 的**硬件预留**；两者均未进入当前烧录固件。
+> 适用版本：当前 `STM32F103C8T6` 固件、两台 WHEELTEC F32C 电机、三路 `115200 8N1` TTL 串口架构，以及已完成固件实现、待实机验证的 PD42S1 闭环步进升降。腕部 CAN 仍是硬件预留。
 
 ## 1. 已占用的 MCU 引脚
 
@@ -12,7 +12,10 @@
 | PA3 | USART2_RX | 输入 | `SHOULDER_TX` | 肩部 F32C 的 TX（针 1） |
 | PB10 | USART3_TX | 输出 | `ELBOW_RX` | 肘部 F32C 的 RX（针 3） |
 | PB11 | USART3_RX | 输入 | `ELBOW_TX` | 肘部 F32C 的 TX（针 1） |
-| PA0 | TIM2_CH1 | 输出 | `LIFT_SERVO_PWM` | 当前：270° 升降舵机 PWM；升级后可复用为步进 `STP` |
+| PA0 | TIM2_CH1 | 输出 | `LIFT_STEP` | PD42S1 `STP`，1 kHz、20 µs 低有效脉冲 |
+| PA1 | GPIO | 输出 | `LIFT_DIR` | PD42S1 `DIR`，当前约定高电平为上行 |
+| PA4 | GPIO | 输出 | `LIFT_EN` | PD42S1 `EN`，低电平使能 |
+| PA5 / PA6 | GPIO | 输入 | `LIFT_LOW_LIMIT` / `LIFT_HIGH_LIMIT` | NC 限位；低电平为触发或断线 |
 | PB5 | GPIO | 输出 | `MAGNET_EN` | 电磁铁 MOSFET / 继电器驱动，高电平吸附 |
 | PB6 / PB7 | I2C1 | 双向 | `VISION_SCL` / `VISION_SDA` | 视觉模块预留接口，当前未初始化 |
 
@@ -59,11 +62,11 @@
 
 ## 4. 推荐预留扩展接口
 
-当前固件未使用 ADC、I2C、SPI 或 CAN；`PA0/TIM2_CH1` 已用于舵机 PWM。以下引脚适合作为扩展板接口，实际启用前再在固件中初始化。
+当前固件未使用 ADC、I2C、SPI 或 CAN；`PA0/PA1/PA4/PA5/PA6` 已用于步进升降。以下引脚适合作为扩展板接口，实际启用前再在固件中初始化。
 
 | 接口 | 引脚 | 推荐用途 |
 | --- | --- | --- |
-| `J_STEPPER_LIFT` | PA0 `STP`、PA1 `DIR`、PA4 `EN`、PA5 `LOW_LIMIT`、PA6 `HIGH_LIMIT`、3V3、GND | PD42S1 TTL 光耦版预留；切换后 PA0 不再输出舵机 PWM |
+| `J_STEPPER_LIFT` | PA0 `STP`、PA1 `DIR`、PA4 `EN`、PA5 `LOW_LIMIT`、PA6 `HIGH_LIMIT`、3V3、GND | PD42S1 TTL 光耦版；当前固件已实现，待限位和丝杆实机验收 |
 | `J_CAN_WRIST` | PA12 `CAN_TX`、PA11 `CAN_RX`、3V3、GND、CANH、CANL | MS4005 腕部 CAN 预留；板上配置 3.3 V CAN 收发器和可选终端电阻 |
 | `J_I2C1` | PB6 `SCL`、PB7 `SDA`、3V3、GND | 视觉模块、IMU、I/O 扩展；上拉电阻做成可选焊盘 |
 | `J_SPI1` | PA4 `NSS`、PA5 `SCK`、PA6 `MISO`、PA7 `MOSI`、3V3、GND | 仅在不启用步进升降预留时可复用 |
@@ -72,9 +75,9 @@
 
 PA8 也可预留为通用/PWM 引脚，但避免与外部时钟输出或后续定时器方案冲突。PC14、PC15 仅在不使用低速外部晶振时再考虑复用。
 
-### 步进升降驱动接线
+### 步进升降驱动接线与启动
 
-PD42S1 TTL 光耦版使用共阳、低有效逻辑：`3.3V → COM`，`PA0 → STP`，`PA1 → DIR`，`PA4 → EN`。`STP` 平时为高电平，低脉冲产生一步；`EN` 高电平失能、低电平使能。上、下限位建议采用 NC 开关，接为 `3.3V → 开关 → PA5/PA6` 并将 MCU 输入下拉：正常或断线状态均可检测为低电平。丝杆到货并确定导程、传动比、有效行程前，不应定义高度 mm 的固定脉冲换算。
+PD42S1 TTL 光耦版使用共阳、低有效逻辑：`3.3V → COM`，`PA0 → STP`，`PA1 → DIR`，`PA4 → EN`。固件输出 1 kHz、20 µs 低脉冲；`EN` 高电平失能、低电平使能。上、下限位采用 NC 开关，接为 `3.3V → 开关 → PA5/PA6` 并将 MCU 输入下拉：正常状态为高，触发或断线为低。上电后必须先执行 `LIFT HOME`，下限触发后才允许 `LIFT UP`。丝杆到货并确定导程、传动比、有效行程前，不应定义高度 mm 的固定脉冲换算。
 
 ### 腕部 CAN 接线
 

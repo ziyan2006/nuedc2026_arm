@@ -84,3 +84,25 @@ test('magnet status exposes whether the coil driver is active', () => {
     { kind: 'magnet-status', active: false },
   );
 });
+
+test('stepper lift status exposes bench-mode protection, homing, limits, and estimated pulses', () => {
+  assert.deepEqual(
+    parseFirmwareLine(
+      'LIFT STATUS MOTION=UP ACTIVE=1 LIMITS=DISABLED REFERENCE=TOP ENDPOINT=UNKNOWN POSITION_STEPS=540 TARGET_STEPS=40000 RATE_HZ=8000 LOWER_LIMIT=0 UPPER_LIMIT=0 HEIGHT_MM=NA',
+    ),
+    {
+      kind: 'lift-status',
+      motion: 'UP',
+      active: true,
+      limitsEnabled: false,
+      reference: 'TOP',
+      endpoint: 'UNKNOWN',
+      positionSteps: 540,
+      targetSteps: 40000,
+      rateHz: 8000,
+      lowerLimitActive: false,
+      upperLimitActive: false,
+      heightMm: null,
+    },
+  );
+});

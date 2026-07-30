@@ -142,7 +142,7 @@
   <header class="hero">
     <p class="eyebrow">Offline operation manual · Windows / STM32F103</p>
     <h1>二自由度机械臂控制系统</h1>
-    <p>当前稳定版本：STM32F103 + 双 F32C 无刷电机 + 270° 升降舵机 + 末端电磁铁。本文档覆盖接线、烧录、网页控制、主机串口协议、升级接口规划和现场故障排查。</p>
+    <p>当前分支：STM32F103 + 双 F32C 无刷电机 + PD42S1 步进升降 + 末端电磁铁。本文档覆盖接线、烧录、网页控制、主机串口协议、升级接口规划和现场故障排查。</p>
     <div class="hero-meta">
       <span>连杆 122.69 mm × 2</span>
       <span>最大半径 245.38 mm</span>
@@ -176,7 +176,7 @@
           <div class="card"><small>关节电机</small><strong>2 × F32C</strong></div>
           <div class="card"><small>肩关节</small><strong>0°～180°</strong></div>
           <div class="card"><small>肘关节</small><strong>-150°～+150°</strong></div>
-          <div class="card"><small>升降舵机</small><strong>210°～270°</strong></div>
+          <div class="card"><small>升降步进</small><strong>PD42S1 · 1 kHz</strong></div>
           <div class="card"><small>电磁铁输出</small><strong>PB5 高电平吸附</strong></div>
         </div>
         <h3>坐标与工作空间</h3>
@@ -189,18 +189,18 @@
 
       <section id="roadmap">
         <h2><a class="anchor" href="#roadmap">版本状态与下一步</a></h2>
-        <div class="callout ok"><strong>当前实机基线：</strong>两关节 F32C、270° 升降舵机和末端电磁铁已进入烧录固件。先前试验性的腕部 RS-485 控制已移除：MS4005 端子为 <code>H/L</code>，应按 CAN 版本规划，不能复用 RS-485 收发器和协议。</div>
+        <div class="callout ok"><strong>当前分支状态：</strong>两关节 F32C、PD42S1 步进升降和末端电磁铁的固件、网页和自动化测试已完成。丝杆和限位尚未实机装配，因此步进部分尚未完成烧录验收。腕部 RS-485 试验代码已移除；MS4005 的 <code>H/L</code> 接口应按 CAN 版本规划。</div>
         <div class="table-wrap">
           <table>
             <caption>后续升级计划（尚未实现）</caption>
             <thead><tr><th>规划项</th><th>预留资源</th><th>当前状态</th><th>实施前提</th></tr></thead>
             <tbody>
-              <tr><td>闭环步进升降</td><td>PA0 脉冲、PA1 方向、PA4 使能、PA5/PA6 限位</td><td>仅接口规划；PA0 当前仍是舵机 PWM</td><td>确定丝杆导程、传动比、有效行程并标定脉冲/mm</td></tr>
+              <tr><td>闭环步进升降</td><td>PA0 脉冲、PA1 方向、PA4 使能、PA5/PA6 限位</td><td>固件和网页已实现；待丝杆、限位和实机验收</td><td>确定丝杆导程、传动比、有效行程并标定脉冲/mm</td></tr>
               <tr><td>MS4005 腕部 CAN</td><td>PA12 CAN_TX、PA11 CAN_RX</td><td>仅接口规划；无腕部命令或网页控件</td><td>接入 3.3 V CAN 收发器，确认实物协议、波特率和终端电阻</td></tr>
             </tbody>
           </table>
         </div>
-        <p>扩展板可以同时预留两组接口，但在切换到对应新固件前，不能把步进驱动或 CAN 收发器当作当前可工作的功能。</p>
+        <p>步进接口已由当前分支使用；未接好两只 NC 限位前不得进行实机运动测试。CAN 收发器和腕部协议仍未实现。</p>
       </section>
 
       <section id="hardware">
@@ -216,10 +216,11 @@
               <tr><td>肩部 F32C RX</td><td>PA3 / USART2_RX</td><td>肩部 TX（针 1）</td><td>角度反馈回传</td></tr>
               <tr><td>肘部 F32C TX</td><td>PB10 / USART3_TX</td><td>肘部 RX（针 3）</td><td>TTL 3.3 V，115200 8N1</td></tr>
               <tr><td>肘部 F32C RX</td><td>PB11 / USART3_RX</td><td>肘部 TX（针 1）</td><td>角度反馈回传</td></tr>
-              <tr><td>升降舵机 PWM</td><td>PA0 / TIM2_CH1</td><td>舵机信号线</td><td>50 Hz PWM，工作角度 210°～270°</td></tr>
+              <tr><td>步进脉冲</td><td>PA0 / TIM2_CH1</td><td>PD42S1 STP</td><td>1 kHz、20 µs 低有效脉冲</td></tr>
+              <tr><td>步进方向 / 使能</td><td>PA1 / PA4</td><td>PD42S1 DIR / EN</td><td>高电平方向为上行；EN 低电平使能</td></tr>
+              <tr><td>步进限位</td><td>PA5 / PA6</td><td>下 / 上 NC 限位</td><td>低电平为触发或断线，立即停止</td></tr>
               <tr><td>末端电磁铁</td><td>PB5</td><td>MOSFET / 继电器驱动输入</td><td>高电平吸附，上电默认低电平</td></tr>
               <tr><td>预留 I²C</td><td>PB6 / PB7</td><td>视觉模块 SCL / SDA</td><td>当前未被固件占用</td></tr>
-              <tr><td>预留步进升降</td><td>PA0 / PA1 / PA4 / PA5 / PA6</td><td>PD42S1 的 STP / DIR / EN / 下限位 / 上限位</td><td>与当前 PA0 舵机 PWM 互斥；仅升级后使用</td></tr>
               <tr><td>预留腕部 CAN</td><td>PA12 / PA11</td><td>3.3 V CAN 收发器 TXD / RXD</td><td>PA12 为 CAN_TX，PA11 为 CAN_RX；仅升级后使用</td></tr>
             </tbody>
           </table>
@@ -233,7 +234,7 @@
           <li>所有 UART 都是 <strong>3.3 V TTL</strong>，不能直接接 5 V 逻辑电平。</li>
         </ul>
         <h3>步进与腕部扩展预留</h3>
-        <p>PD42S1 TTL 光耦版采用共阳、低有效接线：<code>COM → 3.3 V</code>、<code>PA0 → STP</code>、<code>PA1 → DIR</code>、<code>PA4 → EN</code>，并与 MCU 共地。STP 默认高电平、低脉冲产生一步；EN 高电平失能、低电平使能。上、下限位建议使用常闭（NC）开关接入 PA5/PA6。该方案尚未写入当前固件，并且 PA0 不能同时接舵机和步进驱动。</p>
+        <p>PD42S1 TTL 光耦版采用共阳、低有效接线：<code>COM → 3.3 V</code>、<code>PA0 → STEP</code>、<code>PA1 → DIR</code>、<code>PA4 → EN</code>，并与 MCU 共地。当前无外接限位，<code>PA5/PA6</code> 未启用。丝杆导程 <code>4 mm</code>、行程 <code>50 mm</code>，16 细分时全行程为 <code>40000</code> 脉冲（<code>800 pulses/mm</code>）；自动范围为 <code>4000～40000</code> 脉冲，<code>4000</code> 脉冲距物理最低端 <code>5 mm</code>。固件使用起止 <code>1 kHz</code>、中段 <code>8 kHz</code>、<code>750 ms</code> 线性加减速。每次上电后先在失能状态人工放到最高点，再执行 <code>LIFT REFERENCE TOP</code>；端点互锁后，最高点只能下降到安全最低点，安全最低点只能上升到最高点。</p>
         <p>腕部 MS4005 需经 <code>SN65HVD230</code> 或同类 3.3 V CAN 收发器连接：<code>PA12 → TXD/D</code>、<code>PA11 ← RXD/R</code>、收发器 <code>CANH/CANL → 电机 H/L</code>。总线保持公共地，并且仅在两端保留两个 <code>120 Ω</code> 终端；先确认电机是否内置终端。当前无 CAN 初始化、腕部协议或控制页面。</p>
       </section>
 
@@ -258,9 +259,9 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
           <li>推荐 USB-TTL / CH340：关闭其他占用 CH340 串口的程序后点击“连接 USB 串口”。若已独立配置并验证 DX-BT24，可使用“连接蓝牙 BT24”。</li>
           <li>确认状态更新后，保持电机失能并人工摆直机械臂，完成零位标定。</li>
           <li>点击“使能”，等待 <code>OK ENABLED</code>；点击工作空间选择目标，在浮动确认面板中确认后才会发送移动命令。</li>
-          <li>升降卡片支持按住上下运动；电磁铁卡片支持吸附/释放。结束后点击“失能”。</li>
+          <li>升降卡片先在失能状态手动置顶并点击“确认已在最高点”；随后可执行“升至最高点”或“降至最低点”。停止、失能或重启后必须重新确认。</li>
         </ol>
-        <div class="callout ok"><strong>升降目标恢复：</strong>当前舵机目标保存至 STM32 内部 Flash；下次上电会恢复目标值，但默认不输出 PWM，因此不会在上电瞬间驱动舵机。</div>
+        <div class="callout ok"><strong>升降安全状态：</strong>上电时步进驱动保持失能且没有参考；确认最高点后仅在 <code>4000～40000</code> 脉冲软行程内运动，其中最低自动位置距物理最低端 <code>5 mm</code>。该软行程不替代机械限位，必须保留安全空间。</div>
       </section>
 
       <section id="protocol">
@@ -295,9 +296,9 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>PID GET &lt;SHOULDER|ELBOW&gt;</td><td>DISABLED</td><td>读取 PID；先 <code>OK PID_READING</code>，随后返回 <code>PID ...</code> 参数行。</td></tr>
               <tr><td>PID SET &lt;JOINT&gt; &lt;SPEED|POSITION&gt; &lt;KP|KI&gt; &lt;0..255&gt;</td><td>DISABLED</td><td>临时写入一项 PID 并自动回读校验；先 <code>OK PID_VERIFYING</code>。</td></tr>
               <tr><td>PID SAVE &lt;SHOULDER|ELBOW&gt; CONFIRM</td><td>DISABLED</td><td>把当前 PID 保存到对应 F32C；回复 <code>OK PID_SAVED</code>。</td></tr>
-              <tr><td>LIFT UP / LIFT DOWN</td><td>任意</td><td>开始升降舵机上行/下行，立即返回升降状态行。</td></tr>
-              <tr><td>LIFT STOP / LIFT STATUS</td><td>任意</td><td>停止并保持当前位置 / 查询升降状态。</td></tr>
-              <tr><td>LIFT HEIGHT &lt;MM&gt;</td><td>MM ≥ 0</td><td>仅记录网页输入的高度占位值；尚未建立“高度 mm → 舵机角度”的机械标定。</td></tr>
+              <tr><td>LIFT REFERENCE TOP</td><td>升降静止</td><td>确认人工放置的最高点，位置置为 <code>40000</code> 脉冲。</td></tr>
+              <tr><td>LIFT GO TOP / LIFT GO BOTTOM</td><td>已确认最高点参考，且位于相反端点</td><td>在 <code>4000</code> 与 <code>40000</code> 脉冲之间自动运动；<code>4000</code> 预留最低端 5 mm，使用 1 kHz～8 kHz 梯形加减速。</td></tr>
+              <tr><td>LIFT STOP / LIFT STATUS</td><td>任意</td><td>立即停止、失能并清除参考 / 查询参考、端点、目标、脉冲位置与实时频率。</td></tr>
               <tr><td>MAGNET ON / MAGNET OFF</td><td>任意</td><td>令 PB5 高/低电平，返回电磁铁状态行。</td></tr>
               <tr><td>MAGNET STATUS</td><td>任意</td><td>查询电磁铁状态。</td></tr>
               <tr><td>HELP</td><td>任意</td><td>返回固件支持命令的简表。</td></tr>
@@ -317,7 +318,7 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>OK REACHED</td><td>两关节进入 ±1° 到位容差。</td></tr>
               <tr><td>WARN SETTLED_WITH_ERROR</td><td>两关节在 ±3° 内稳定但未达到 ±1°；以实时状态为准。</td></tr>
               <tr><td>PID JOINT=&lt;...&gt; SPEED_KP=&lt;N&gt; SPEED_KI=&lt;N&gt; POSITION_KP=&lt;N&gt; POSITION_KI=&lt;N&gt;</td><td>PID 读取或回读结果。</td></tr>
-              <tr><td>LIFT STATUS MOTION=&lt;UP|DOWN|STOPPED&gt; ACTIVE=&lt;0|1&gt; PULSE_US=&lt;N&gt; TARGET_DEG=&lt;N&gt; HEIGHT_MM=&lt;N|NA&gt;</td><td><code>ACTIVE=1</code> 表示正在输出 PWM；运动停止但 ACTIVE=1 表示舵机保持当前位置。</td></tr>
+              <tr><td>LIFT STATUS ... REFERENCE=&lt;TOP|NONE&gt; ENDPOINT=&lt;TOP|BOTTOM|UNKNOWN&gt; POSITION_STEPS=&lt;N&gt; TARGET_STEPS=&lt;N&gt; RATE_HZ=&lt;N&gt;</td><td>人工参考、端点互锁、软行程位置、目标与实时频率；没有机械限位时不构成真实防撞保护。</td></tr>
               <tr><td>MAGNET STATUS ACTIVE=&lt;0|1&gt;</td><td><code>1</code> 为 PB5 高电平吸附，<code>0</code> 为低电平释放。</td></tr>
             </tbody>
           </table>
@@ -335,6 +336,7 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>ERR MOTOR_IO</td><td>电机命令发送或控制链路失败；检查供电、串口和电机状态。</td></tr>
               <tr><td>ERR PID_REQUIRES_DISABLED / ERR PID_BUSY</td><td>失能后再调参；等待当前 PID 通信完成。</td></tr>
               <tr><td>ERR PID_VERIFY_FAILED</td><td>回读值与期望值不同；不要保存，先排查 F32C 通信与参数。</td></tr>
+              <tr><td>ERR LIFT_REFERENCE_REQUIRED / ERR LIFT_BUSY / ERR LIFT_TARGET_RANGE</td><td>先手动放置到最高点并确认参考；等待当前升降完成；目标必须处于软行程内。</td></tr>
               <tr><td>ERR LIFT_INVALID_HEIGHT / ERR INVALID_COMMAND</td><td>检查参数和命令语法。</td></tr>
             </tbody>
           </table>
@@ -382,7 +384,7 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
             <caption>仓库结构</caption>
             <tbody>
               <tr><th>firmware/App</th><td>运动学、控制状态机、命令解析、PID、升降与持久化逻辑</td></tr>
-              <tr><th>firmware/BSP</th><td>USART、F32C 串口、舵机、Flash 和电磁铁 BSP</td></tr>
+              <tr><th>firmware/BSP</th><td>USART、F32C 串口、步进脉冲/限位与电磁铁 BSP</td></tr>
               <tr><th>firmware/Core</th><td>main、中断和 STM32 启动文件</td></tr>
               <tr><th>web</th><td>Web Serial / Web Bluetooth 控制台、工作空间绘制和本机调试桥客户端</td></tr>
               <tr><th>tools</th><td>构建、烧录、测试和网页服务脚本</td></tr>

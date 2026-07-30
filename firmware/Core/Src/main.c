@@ -5,8 +5,7 @@
 
 #include "arm_config.h"
 #include "arm_controller.h"
-#include "bsp_lift_servo.h"
-#include "bsp_lift_storage.h"
+#include "bsp_lift_stepper.h"
 #include "bsp_magnet.h"
 #include "bsp_serial.h"
 #include "bsp_time.h"
@@ -47,7 +46,6 @@ static pid_pending_t pid_pending[2];
 static lift_controller_t lift_controller;
 static bool lift_height_set;
 static float lift_height_mm;
-static uint16_t lift_saved_pulse_us;
 
 static f32c_motor_context_t shoulder_motor = {
     BSP_MOTOR_SHOULDER, ARM_SHOULDER_MOTOR_ID,
@@ -95,16 +93,6 @@ static bool any_pid_operation_active(void)
 static bool pid_state_allowed(void)
 {
     return arm_controller_pid_tuning_allowed(&controller);
-}
-
-static void persist_lift_target(void)
-{
-    const uint16_t target_pulse_us = lift_controller.target_pulse_us;
-
-    if (target_pulse_us != lift_saved_pulse_us &&
-        bsp_lift_storage_save(target_pulse_us)) {
-        lift_saved_pulse_us = target_pulse_us;
-    }
 }
 
 static void refresh_feedback_deadlines(void)
@@ -301,25 +289,71 @@ static const char *lift_motion_name(lift_motion_t motion)
     }
 }
 
+static const char *lift_endpoint_name(lift_endpoint_t endpoint)
+{
+    switch (endpoint) {
+    case LIFT_ENDPOINT_TOP:
+        return "TOP";
+    case LIFT_ENDPOINT_BOTTOM:
+        return "BOTTOM";
+    case LIFT_ENDPOINT_UNKNOWN:
+    default:
+        return "UNKNOWN";
+    }
+}
+
+static const char *lift_start_error(lift_start_result_t result)
+{
+    switch (result) {
+    case LIFT_START_NOT_HOMED:
+        return "ERR LIFT_NOT_HOMED\r\n";
+    case LIFT_START_LIMIT_ACTIVE:
+        return "ERR LIFT_LIMIT_ACTIVE\r\n";
+    case LIFT_START_LIMIT_FAULT:
+    default:
+        return "ERR LIFT_LIMIT_FAULT\r\n";
+    }
+}
+
+static const char *lift_target_error(lift_target_result_t result)
+{
+    switch (result) {
+    case LIFT_TARGET_NOT_REFERENCED:
+        return "ERR LIFT_REFERENCE_REQUIRED\r\n";
+    case LIFT_TARGET_BUSY:
+        return "ERR LIFT_BUSY\r\n";
+    case LIFT_TARGET_INVALID_TRANSITION:
+        return "ERR LIFT_ENDPOINT_LOCKED\r\n";
+    case LIFT_TARGET_OUT_OF_RANGE:
+    default:
+        return "ERR LIFT_TARGET_RANGE\r\n";
+    }
+}
+
 static void write_lift_status(void)
 {
-    char target_deg[20];
     char height[20];
     const char *height_value = "NA";
     char response[RESPONSE_MAX];
 
-    format_tenths((int32_t)lift_controller_target_angle_tenths(&lift_controller),
-                  target_deg, sizeof(target_deg));
     if (lift_height_set) {
         format_tenths(to_tenths(lift_height_mm), height, sizeof(height));
         height_value = height;
     }
     (void)snprintf(response, sizeof(response),
-                   "LIFT STATUS MOTION=%s ACTIVE=%u PULSE_US=%u TARGET_DEG=%s HEIGHT_MM=%s\r\n",
+                   "LIFT STATUS MOTION=%s ACTIVE=%u LIMITS=%s REFERENCE=%s ENDPOINT=%s "
+                   "POSITION_STEPS=%lu TARGET_STEPS=%lu RATE_HZ=%lu LOWER_LIMIT=%u "
+                   "UPPER_LIMIT=%u HEIGHT_MM=%s\r\n",
                    lift_motion_name(lift_controller.motion),
                    lift_controller.output_enabled ? 1u : 0u,
-                   (unsigned int)lift_controller.target_pulse_us,
-                   target_deg, height_value);
+                   lift_controller.limits_enabled ? "ENABLED" : "DISABLED",
+                   lift_controller.reference_valid ? "TOP" : "NONE",
+                   lift_endpoint_name(lift_controller.endpoint),
+                   (unsigned long)lift_controller.position_steps,
+                   (unsigned long)lift_controller.target_steps,
+                   (unsigned long)lift_controller.pulse_rate_hz,
+                   lift_controller.lower_limit_active ? 1u : 0u,
+                   lift_controller.upper_limit_active ? 1u : 0u, height_value);
     bsp_pc_write(response);
 }
 
@@ -582,13 +616,11 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
         report_result(arm_controller_enable(&controller, now_ms), "OK ENABLING\r\n");
         break;
     case ARM_COMMAND_DISABLE:
-        lift_controller_stop(&lift_controller, now_ms);
-        persist_lift_target();
+        lift_controller_abort(&lift_controller, now_ms);
         report_result(arm_controller_disable(&controller), "OK DISABLED\r\n");
         break;
     case ARM_COMMAND_STOP:
-        lift_controller_stop(&lift_controller, now_ms);
-        persist_lift_target();
+        lift_controller_abort(&lift_controller, now_ms);
         report_result(arm_controller_stop(&controller), "OK STOPPED\r\n");
         break;
     case ARM_COMMAND_GOTO:
@@ -692,21 +724,111 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
         bsp_pc_write(response);
         break;
     case ARM_COMMAND_LIFT_UP:
-        lift_controller_start(&lift_controller, LIFT_MOTION_UP, now_ms);
+    {
+        if (!lift_controller.limits_enabled && lift_controller.reference_valid) {
+            bsp_pc_write("ERR LIFT_AUTO_TARGET_REQUIRED\r\n");
+            write_lift_status();
+            break;
+        }
+        const lift_start_result_t lift_result = lift_controller_start(
+            &lift_controller, LIFT_MOTION_UP, bsp_lift_stepper_lower_limit_active(),
+            bsp_lift_stepper_upper_limit_active(), now_ms);
+
+        if (lift_result != LIFT_START_OK) {
+            bsp_pc_write(lift_start_error(lift_result));
+        }
         write_lift_status();
         break;
+    }
     case ARM_COMMAND_LIFT_DOWN:
-        lift_controller_start(&lift_controller, LIFT_MOTION_DOWN, now_ms);
+    {
+        if (!lift_controller.limits_enabled && lift_controller.reference_valid) {
+            bsp_pc_write("ERR LIFT_AUTO_TARGET_REQUIRED\r\n");
+            write_lift_status();
+            break;
+        }
+        const lift_start_result_t lift_result = lift_controller_start(
+            &lift_controller, LIFT_MOTION_DOWN, bsp_lift_stepper_lower_limit_active(),
+            bsp_lift_stepper_upper_limit_active(), now_ms);
+
+        if (lift_result != LIFT_START_OK) {
+            bsp_pc_write(lift_start_error(lift_result));
+        }
+        write_lift_status();
+        break;
+    }
+    case ARM_COMMAND_LIFT_HOME:
+        if (!lift_controller.limits_enabled) {
+            bsp_pc_write("ERR LIFT_LIMITS_DISABLED\r\n");
+        }
+        else if (bsp_lift_stepper_lower_limit_active()) {
+            lift_controller_tick(&lift_controller, now_ms, true,
+                                 bsp_lift_stepper_upper_limit_active());
+            bsp_pc_write("OK LIFT_HOMED\r\n");
+        }
+        else {
+            const lift_start_result_t lift_result = lift_controller_start(
+                &lift_controller, LIFT_MOTION_DOWN,
+                bsp_lift_stepper_lower_limit_active(),
+                bsp_lift_stepper_upper_limit_active(), now_ms);
+
+            if (lift_result == LIFT_START_OK) {
+                bsp_pc_write("OK LIFT_HOMING\r\n");
+            }
+            else {
+                bsp_pc_write(lift_start_error(lift_result));
+            }
+        }
         write_lift_status();
         break;
     case ARM_COMMAND_LIFT_STOP:
-        lift_controller_stop(&lift_controller, now_ms);
-        persist_lift_target();
+        lift_controller_abort(&lift_controller, now_ms);
         write_lift_status();
         break;
     case ARM_COMMAND_LIFT_STATUS:
         write_lift_status();
         break;
+    case ARM_COMMAND_LIFT_REFERENCE_TOP:
+        if (lift_controller.output_enabled) {
+            bsp_pc_write("ERR LIFT_BUSY\r\n");
+        }
+        else if (lift_controller.reference_valid) {
+            bsp_pc_write("ERR LIFT_REFERENCE_ALREADY_SET\r\n");
+        }
+        else {
+            lift_controller_set_top_reference(&lift_controller, now_ms);
+            bsp_pc_write("OK LIFT_REFERENCE_TOP\r\n");
+        }
+        write_lift_status();
+        break;
+    case ARM_COMMAND_LIFT_GO_TOP:
+    {
+        const lift_target_result_t lift_result = lift_controller_start_target(
+            &lift_controller, LIFT_STEPPER_TRAVEL_STEPS, now_ms);
+
+        if (lift_result == LIFT_TARGET_OK) {
+            bsp_pc_write("OK LIFT_MOVING TARGET=TOP\r\n");
+        }
+        else {
+            bsp_pc_write(lift_target_error(lift_result));
+        }
+        write_lift_status();
+        break;
+    }
+    case ARM_COMMAND_LIFT_GO_BOTTOM:
+    {
+        const lift_target_result_t lift_result = lift_controller_start_target(
+            &lift_controller, LIFT_STEPPER_SAFE_BOTTOM_STEPS, now_ms);
+
+        if (lift_result == LIFT_TARGET_OK) {
+            bsp_pc_write("OK LIFT_MOVING TARGET=BOTTOM\r\n");
+        }
+        else {
+            bsp_pc_write(lift_target_error(lift_result));
+        }
+        write_lift_status();
+        break;
+    }
     case ARM_COMMAND_LIFT_HEIGHT:
         if (command->lift_height_mm < 0.0f) {
             bsp_pc_write("ERR LIFT_INVALID_HEIGHT\r\n");
@@ -731,7 +853,8 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
         bsp_pc_write("ENABLE | DISABLE | GOTO X Y | STATUS | STOP | "
                      "ZERO PREPARE | ZERO CONFIRM | PID GET JOINT | "
                      "PID SET JOINT LOOP KP|KI VALUE | "
-                     "PID SAVE JOINT CONFIRM | LIFT UP|DOWN|STOP|STATUS | "
+                     "PID SAVE JOINT CONFIRM | LIFT REFERENCE TOP | LIFT GO TOP|BOTTOM | "
+                     "LIFT UP|DOWN|HOME|STOP|STATUS | "
                      "LIFT HEIGHT MM | MAGNET ON|OFF|STATUS | HELP\r\n");
         break;
     default:
@@ -805,27 +928,20 @@ int main(void)
 {
     uint32_t now_ms;
     arm_state_t before;
-    uint16_t saved_lift_pulse_us;
+    bool lift_was_active;
 
     NVIC_PriorityGroupConfig(NVIC_PriorityGroup_2);
     bsp_time_init();
     bsp_serial_init();
-    bsp_lift_servo_init();
+    bsp_lift_stepper_init();
     bsp_magnet_init();
     arm_controller_init(&controller, make_motor_port(&shoulder_motor),
                         make_motor_port(&elbow_motor), bsp_time_now_ms());
-    lift_controller_init(&lift_controller, bsp_time_now_ms());
-    lift_saved_pulse_us = lift_controller.target_pulse_us;
-    if (bsp_lift_storage_load(&saved_lift_pulse_us)) {
-        lift_controller_restore_target_pulse(&lift_controller, saved_lift_pulse_us,
-                                             bsp_time_now_ms());
-        lift_saved_pulse_us = lift_controller.target_pulse_us;
-    }
+    lift_controller_init(&lift_controller, bsp_time_now_ms(),
+                         LIFT_STEPPER_LIMITS_ENABLED != 0u);
     bsp_pc_write("ARM READY DISABLED\r\n");
 
     for (;;) {
-        lift_motion_t lift_motion_before;
-
         now_ms = bsp_time_now_ms();
         handle_pc_lines(now_ms);
         handle_motor_frames(&shoulder_motor, ARM_JOINT_SHOULDER, now_ms);
@@ -835,14 +951,16 @@ int main(void)
         if (!any_pid_operation_active()) {
             arm_controller_tick(&controller, now_ms);
         }
-        lift_motion_before = lift_controller.motion;
-        lift_controller_tick(&lift_controller, now_ms);
-        if (lift_motion_before != LIFT_MOTION_STOPPED &&
-            lift_controller.motion == LIFT_MOTION_STOPPED) {
-            persist_lift_target();
+        lift_was_active = lift_controller.output_enabled;
+        lift_controller_tick(&lift_controller, now_ms,
+                             bsp_lift_stepper_lower_limit_active(),
+                             bsp_lift_stepper_upper_limit_active());
+        bsp_lift_stepper_set_motion(lift_controller.output_enabled,
+                                    lift_controller.motion == LIFT_MOTION_UP,
+                                    lift_controller.pulse_rate_hz);
+        if (lift_was_active && !lift_controller.output_enabled) {
+            write_lift_status();
         }
-        bsp_lift_servo_set_pulse_us(lift_controller.output_enabled ?
-                                   lift_controller.target_pulse_us : 0u);
         report_state_transition(before, arm_controller_state(&controller));
     }
 }

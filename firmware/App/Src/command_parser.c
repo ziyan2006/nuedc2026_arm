@@ -171,12 +171,28 @@ bool command_parse(const char *line, arm_command_t *command)
         command->type = ARM_COMMAND_LIFT_DOWN;
     }
     else if (token_count == 2u && strcmp(tokens[0], "LIFT") == 0 &&
+             strcmp(tokens[1], "HOME") == 0) {
+        command->type = ARM_COMMAND_LIFT_HOME;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "LIFT") == 0 &&
              strcmp(tokens[1], "STOP") == 0) {
         command->type = ARM_COMMAND_LIFT_STOP;
     }
     else if (token_count == 2u && strcmp(tokens[0], "LIFT") == 0 &&
              strcmp(tokens[1], "STATUS") == 0) {
         command->type = ARM_COMMAND_LIFT_STATUS;
+    }
+    else if (token_count == 3u && strcmp(tokens[0], "LIFT") == 0 &&
+             strcmp(tokens[1], "REFERENCE") == 0 && strcmp(tokens[2], "TOP") == 0) {
+        command->type = ARM_COMMAND_LIFT_REFERENCE_TOP;
+    }
+    else if (token_count == 3u && strcmp(tokens[0], "LIFT") == 0 &&
+             strcmp(tokens[1], "GO") == 0 && strcmp(tokens[2], "TOP") == 0) {
+        command->type = ARM_COMMAND_LIFT_GO_TOP;
+    }
+    else if (token_count == 3u && strcmp(tokens[0], "LIFT") == 0 &&
+             strcmp(tokens[1], "GO") == 0 && strcmp(tokens[2], "BOTTOM") == 0) {
+        command->type = ARM_COMMAND_LIFT_GO_BOTTOM;
     }
     else if (token_count == 3u && strcmp(tokens[0], "LIFT") == 0 &&
              strcmp(tokens[1], "HEIGHT") == 0 &&

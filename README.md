@@ -1,6 +1,6 @@
 # STM32F103 二自由度机械臂控制系统
 
-本项目以 `STM32F103C8T6` 为控制器，驱动两台 WHEELTEC F32C 无刷电机组成二维平面机械臂，并提供 Windows 本地网页控制台。系统支持末端坐标运动、零位标定、F32C PID 调参、整体升降舵机和末端电磁铁控制。
+本项目以 `STM32F103C8T6` 为控制器，驱动两台 WHEELTEC F32C 无刷电机组成二维平面机械臂，并提供 Windows 本地网页控制台。系统支持末端坐标运动、零位标定、F32C PID 调参、PD42S1 步进升降和末端电磁铁控制。
 
 可直接在浏览器离线打开的操作手册：[`README.html`](README.html)。
 
@@ -13,22 +13,22 @@
 - 安全状态机：默认失能；关节限位、不可达目标、通信反馈超时和运动超时均会拒绝或停止运动。
 - 零位标定：将当前人工摆直的姿态定义为机械零位，不会自动寻找零位。
 - PID 调参：读取、临时写入、回读校验和确认后保存肩部/肘部 F32C PID 参数。
-- 整体升降：`PA0` 输出 270° 舵机 PWM，工作范围限制为 `210°～270°`；当前目标会保存到 STM32 内部 Flash 并在下次上电恢复，但上电不输出 PWM。
+- 整体升降：PD42S1 TTL 光耦版使用 `PA0` 脉冲、`PA1` 方向、`PA4` 使能；当前无机械限位时采用“人工最高点确认 + 顶/底两档软行程”。
 - 末端电磁铁：`PB5` 输出 MOSFET 驱动信号；高电平吸附、低电平释放；上电默认释放。
 - Windows 网页控制台：使用 Chrome/Edge Web Serial，通过 `start_ui.bat` 一键启动。
 
 ## 版本状态与下一步
 
-当前烧录并完成实机验证的是**两关节 F32C + 270° 升降舵机 + 电磁铁**版本；本分支保留此稳定基线。已移除先前试验性的腕部 RS-485 控制代码：MS4005 端子标识为 `H/L`，应按 CAN 版本规划，不能复用 RS-485 收发器和协议。
+当前分支已完成**两关节 F32C + PD42S1 步进升降 + 电磁铁**的固件、网页和自动化测试改造。步进丝杆与限位尚未完成实机装配，因此本版本**尚未完成步进实机验证或烧录验收**。已移除先前试验性的腕部 RS-485 控制代码：MS4005 端子标识为 `H/L`，应按 CAN 版本规划，不能复用 RS-485 收发器和协议。
 
 下列升级已完成接口规划，但**尚未写入当前固件、尚未烧录、尚未实机验证**：
 
 | 规划项 | 预留引脚 / 外设 | 当前状态 | 实施前提 |
 | --- | --- | --- | --- |
-| 升降改闭环步进 | `PA0` / TIM2_CH1 脉冲、`PA1` 方向、`PA4` 使能、`PA5` 下限位、`PA6` 上限位 | 仅规划；当前 `PA0` 仍输出舵机 PWM | 确定丝杆导程、传动比、有效行程和限位开关后，标定脉冲/mm |
+| 升降闭环步进 | `PA0` / TIM2_CH1 脉冲、`PA1` 方向、`PA4` 使能、`PA5` 下限位、`PA6` 上限位 | 固件和网页已实现；待丝杆、限位和实机验收 | 确定丝杆导程、传动比、有效行程后，标定脉冲/mm |
 | 腕部 MS4005 CAN | `PA12` / CAN_TX、`PA11` / CAN_RX | 仅规划；当前无腕部控制命令或网页控件 | 接入 3.3 V CAN 收发器、确认总线波特率/协议和终端电阻 |
 
-扩展板应将两组接口预留出来，但不要在未切换固件前把步进驱动或 CAN 收发器当作当前可工作的功能。
+扩展板应保留腕部 CAN 接口。步进接口已由本分支固件使用；未接好两只 NC 限位前不得进行实机运动测试。
 
 ## 系统参数
 
@@ -42,7 +42,7 @@
 | 肘关节范围 `J2` | `-150°～+150°` |
 | 默认关节速度 | `5 RPM`（约 `30°/s`） |
 | 电机通信 | TTL `3.3 V`，`115200 8N1` |
-| 升降舵机 | 270°，工作范围 `210°～270°` |
+| 升降驱动 | 正点原子 PD42S1 TTL 光耦版，`1 kHz` 低有效步进脉冲 |
 | 末端电磁铁 | `PB5` 高电平吸附，需外接 MOSFET/继电器驱动 |
 | 当前推荐主机连接 | USB-TTL / CH340，经 `PA9/PA10`，`115200 8N1` |
 
@@ -67,19 +67,19 @@
 | 肩部电机 RX | `PA3` / USART2_RX | 肩部 F32C TX（针 1） | 反馈角度回传 |
 | 肘部电机 TX | `PB10` / USART3_TX | 肘部 F32C RX（针 3） | 115200 8N1 |
 | 肘部电机 RX | `PB11` / USART3_RX | 肘部 F32C TX（针 1） | 反馈角度回传 |
-| 升降舵机 PWM | `PA0` / TIM2_CH1 | 舵机信号线 | 50 Hz PWM，工作角度 210°～270° |
+| 步进脉冲 | `PA0` / TIM2_CH1 | PD42S1 `STP` | 1 kHz、20 µs 低有效脉冲 |
+| 步进方向 | `PA1` | PD42S1 `DIR` | 当前约定高电平为上行；若实物方向相反，调整固件常量 |
+| 步进使能 | `PA4` | PD42S1 `EN` | 低电平使能，运动停止后失能 |
+| 步进限位 | `PA5` / `PA6` | 下 / 上 NC 限位开关 | MCU 下拉输入；低电平视为触发或断线，立即停止 |
 | 末端电磁铁 | `PB5` | MOSFET / 继电器驱动输入 | 高电平吸附，默认低电平 |
 | 预留 I²C | `PB6` / `PB7` | 视觉模块 I²C SCL / SDA | 当前未被固件占用 |
-| 预留步进脉冲 | `PA0` / TIM2_CH1 | PD42S1 `STP` | 与当前舵机 PWM 互斥；仅升级后使用 |
-| 预留步进方向 / 使能 | `PA1` / `PA4` | PD42S1 `DIR` / `EN` | TTL 光耦共阳驱动方案；仅升级后使用 |
-| 预留步进限位 | `PA5` / `PA6` | 下 / 上限位开关 | 建议 NC 接法；仅升级后使用 |
 | 预留腕部 CAN | `PA12` / `PA11` | CAN 收发器 TXD/RXD | `PA12` 为 CAN_TX，`PA11` 为 CAN_RX；仅升级后使用 |
 
 两台 F32C 分别使用独立 UART，因此均可保留出厂默认地址 `ID=2`。所有 UART 都是 **3.3 V TTL**，不得直接接入 5 V 逻辑电平。
 
-### 步进与腕部扩展预留
+### 步进升降与腕部扩展
 
-PD42S1 的 TTL 光耦版按**共阳、低有效**接线：`COM → 3.3 V`，`PA0 → STP`，`PA1 → DIR`，`PA4 → EN`，并将驱动器 `GND` 与 MCU 公共地相连。建议上、下两只常闭（NC）限位开关分别接至 `PA5`、`PA6`，以便触发或断线时都能被检测到。PD42S1 的 `STP` 默认保持高电平，短暂拉低产生一步；`EN` 高电平失能、低电平使能。该接法只适用于后续步进升级固件，不能与当前舵机 PWM 同时启用。
+PD42S1 的 TTL 光耦版按**共阳、低有效**接线：`COM → 3.3 V`，`PA0 → STEP`，`PA1 → DIR`，`PA4 → EN`，并将驱动器 `GND` 与 MCU 公共地相连。当前无外接限位，`PA5/PA6` 未启用。丝杆导程 `4 mm`、行程 `50 mm`、16 细分时，全行程为 `40000` 脉冲（`800 pulses/mm`）；自动范围为 `4000～40000` 脉冲，其中 `4000` 脉冲为距物理最低端 `5 mm` 的安全余量。固件采用起止 `1 kHz`、中段 `8 kHz`、`750 ms` 线性加减速。每次上电后必须在失能状态人工置于最高点并执行 `LIFT REFERENCE TOP`；端点互锁后，最高点只能执行 `LIFT GO BOTTOM`，安全最低点只能执行 `LIFT GO TOP`。任何 `STOP` / `DISABLE` 会清除该参考。
 
 MS4005 腕部电机应通过 `SN65HVD230` 或同等 **3.3 V CAN 收发器**接入：`PA12 → TXD/D`、`PA11 ← RXD/R`、收发器 `CANH/CANL → 电机 H/L`。CAN 信号需要公共地，并且整条总线只在两端保留两个 `120 Ω` 终端电阻；先确认电机端是否已经内置终端。当前固件没有 CAN 初始化、腕部协议、位置控制或网页腕部界面。
 
@@ -189,11 +189,13 @@ tools\arm_debug.ps1 -Events -After 0
 | `PID GET <SHOULDER\|ELBOW>` | `DISABLED` | 读取电机 PID，先回复 `OK PID_READING ...`，随后返回 `PID ...` 参数行。 |
 | `PID SET <JOINT> <SPEED\|POSITION> <KP\|KI> <0..255>` | `DISABLED` | 临时写入一项 PID 并自动回读校验；先回复 `OK PID_VERIFYING ...`，再返回 `PID ...` 或校验错误。 |
 | `PID SAVE <SHOULDER\|ELBOW> CONFIRM` | `DISABLED` | 将当前电机 PID 保存到电机非易失存储，回复 `OK PID_SAVED ...`。 |
-| `LIFT UP` | 任意 | 开始升降舵机上行，并立即返回升降状态行。 |
-| `LIFT DOWN` | 任意 | 开始升降舵机下行，并立即返回升降状态行。 |
-| `LIFT STOP` | 任意 | 停止升降舵机运动、保持当前位置并保存目标，返回升降状态行。 |
-| `LIFT STATUS` | 任意 | 查询升降舵机目标、PWM 输出和记录高度。 |
-| `LIFT HEIGHT <MM>` | `MM ≥ 0` | 仅记录网页输入的目标高度占位值；当前未建立“高度 mm → 舵机角度”的机械标定。 |
+| `LIFT REFERENCE TOP` | 升降静止 | 将人工放置的最高点记为 `40000` 脉冲，回复 `OK LIFT_REFERENCE_TOP`。 |
+| `LIFT GO TOP` | 已确认最高点参考，且处于安全最低点 | 以梯形加减速升至 `40000` 脉冲，回复 `OK LIFT_MOVING TARGET=TOP`。 |
+| `LIFT GO BOTTOM` | 已确认最高点参考，且处于最高点 | 以梯形加减速降至 `4000` 脉冲（距物理最低端 `5 mm`），回复 `OK LIFT_MOVING TARGET=BOTTOM`。 |
+| `LIFT STOP` | 任意 | 立即停止脉冲并失能，同时清除人工最高点参考。 |
+| `LIFT STATUS` | 任意 | 查询运动、`REFERENCE`、端点标志、当前位置、目标脉冲、实时脉冲频率与限位状态。 |
+| `LIFT UP` / `LIFT DOWN` | 调试用途 | 已建立无机械限位的人工参考后会返回 `ERR LIFT_AUTO_TARGET_REQUIRED`，不得绕过两档端点互锁。 |
+| `LIFT HEIGHT <MM>` | `MM ≥ 0` | 保留兼容命令，仅记录数值，不驱动机构。 |
 | `MAGNET ON` | 任意 | 令 `PB5=1`，电磁铁吸附，返回电磁铁状态行。 |
 | `MAGNET OFF` | 任意 | 令 `PB5=0`，电磁铁释放，返回电磁铁状态行。 |
 | `MAGNET STATUS` | 任意 | 查询电磁铁状态。 |
@@ -215,7 +217,7 @@ tools\arm_debug.ps1 -Events -After 0
 | `PID JOINT=<JOINT> SPEED_KP=<N> SPEED_KI=<N> POSITION_KP=<N> POSITION_KI=<N>` | F32C PID 参数读取或回读结果。 |
 | `OK PID_APPLIED JOINT=<...> FIELD=<...> VALUE=<N>` | PID 单项临时写入且回读校验成功。 |
 | `OK PID_SAVED JOINT=<...>` | PID 已保存到对应 F32C。 |
-| `LIFT STATUS MOTION=<UP\|DOWN\|STOPPED> ACTIVE=<0\|1> PULSE_US=<N> TARGET_DEG=<N> HEIGHT_MM=<N\|NA>` | 升降状态。`ACTIVE=1` 表示 PWM 正在输出，`MOTION=STOPPED` 且 `ACTIVE=1` 表示舵机保持当前位置。 |
+| `LIFT STATUS MOTION=<UP\|DOWN\|STOPPED> ACTIVE=<0\|1> REFERENCE=<TOP\|NONE> ENDPOINT=<TOP\|BOTTOM\|UNKNOWN> POSITION_STEPS=<N> TARGET_STEPS=<N> RATE_HZ=<N> LOWER_LIMIT=<0\|1> UPPER_LIMIT=<0\|1> HEIGHT_MM=<N\|NA>` | 升降状态。自动模式仅在 `TOP` 与安全最低点 `BOTTOM=4000` 脉冲之间切换；`UNKNOWN` 表示未参考或正在运行。 |
 | `MAGNET STATUS ACTIVE=<0\|1>` | 电磁铁状态；`1` 为 `PB5` 高电平吸附，`0` 为低电平释放。 |
 
 ### 错误回复与处理
@@ -233,6 +235,8 @@ tools\arm_debug.ps1 -Events -After 0
 | `ERR PID_BUSY` | 上一次 PID 通信尚未完成；等待返回后再操作。 |
 | `ERR PID_VERIFY_FAILED JOINT=<...> FIELD=<...> EXPECTED=<N> ACTUAL=<N>` | PID 回读值与期望值不一致；不要保存参数，先检查电机通信与电机实际参数。 |
 | `ERR LIFT_INVALID_HEIGHT` | `LIFT HEIGHT` 参数不是非负有限数字。 |
+| `ERR LIFT_NOT_HOMED` | 尚未触发下限完成回零，禁止上行。先发送 `LIFT HOME`。 |
+| `ERR LIFT_LIMIT_ACTIVE` / `ERR LIFT_LIMIT_FAULT` | 目标方向的限位已触发，或上下限同时为低。检查 NC 限位、线束和公共地。 |
 | `ERR INVALID_COMMAND` | 命令语法不符合本协议。 |
 
 ### PID 编码说明
@@ -270,7 +274,7 @@ F32C 正数 PID 写入采用一基编码：固件在线上写入正数 `N+1`，�
 | 路径 | 内容 |
 | --- | --- |
 | `firmware/App` | 运动学、控制状态机、命令解析、PID、升降与持久化逻辑 |
-| `firmware/BSP` | USART、F32C 串口、ST-Link 目标硬件、舵机、Flash 和电磁铁 BSP |
+| `firmware/BSP` | USART、F32C 串口、步进脉冲/限位、电磁铁与目标硬件 BSP |
 | `firmware/Core` | `main`、中断和 STM32 启动文件 |
 | `web` | Web Serial / Web Bluetooth 控制台、工作空间绘制和本机调试桥客户端 |
 | `tools` | 构建、烧录、测试和网页服务脚本 |

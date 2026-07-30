@@ -21,8 +21,14 @@ export function createControlState() {
     lift: {
       motion: 'STOPPED',
       active: false,
-      pulseUs: null,
-      targetDeg: null,
+      limitsEnabled: true,
+      reference: 'NONE',
+      endpoint: 'UNKNOWN',
+      positionSteps: null,
+      targetSteps: null,
+      rateHz: null,
+      lowerLimitActive: false,
+      upperLimitActive: false,
       heightMm: null,
     },
     magnet: {
@@ -86,8 +92,14 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
       lift: {
         motion: event.motion,
         active: event.active,
-        pulseUs: event.pulseUs,
-        targetDeg: event.targetDeg,
+        limitsEnabled: event.limitsEnabled ?? state.lift.limitsEnabled,
+        reference: event.reference ?? state.lift.reference,
+        endpoint: event.endpoint ?? state.lift.endpoint,
+        positionSteps: event.positionSteps,
+        targetSteps: event.targetSteps,
+        rateHz: event.rateHz,
+        lowerLimitActive: event.lowerLimitActive,
+        upperLimitActive: event.upperLimitActive,
         heightMm: event.heightMm,
       },
     };

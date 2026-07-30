@@ -5,49 +5,60 @@ int main(void)
 {
     lift_controller_t controller;
 
-    lift_controller_init(&controller, 100u);
-    ASSERT_EQ_INT(LIFT_SERVO_WORK_MIN_PULSE_US, controller.target_pulse_us);
-    ASSERT_EQ_INT(2056, LIFT_SERVO_WORK_MIN_PULSE_US);
+    lift_controller_init(&controller, 100u, false);
     ASSERT_EQ_INT(LIFT_MOTION_STOPPED, controller.motion);
     ASSERT_TRUE(!controller.output_enabled);
-    ASSERT_EQ_INT(2100, lift_controller_target_angle_tenths(&controller));
+    ASSERT_TRUE(!controller.homed);
+    ASSERT_EQ_INT(0, controller.position_steps);
+    ASSERT_EQ_INT(LIFT_ENDPOINT_UNKNOWN, controller.endpoint);
 
-    lift_controller_restore_target_pulse(&controller, 500u, 101u);
-    ASSERT_EQ_INT(LIFT_SERVO_WORK_MIN_PULSE_US, controller.target_pulse_us);
-    ASSERT_EQ_INT(LIFT_MOTION_STOPPED, controller.motion);
-    ASSERT_TRUE(!controller.output_enabled);
+    ASSERT_EQ_INT(LIFT_TARGET_NOT_REFERENCED,
+                  lift_controller_start_target(&controller, 0u, 100u));
 
-    lift_controller_restore_target_pulse(&controller, 2100u, 102u);
-    ASSERT_EQ_INT(2100, controller.target_pulse_us);
-    ASSERT_EQ_INT(2160, lift_controller_target_angle_tenths(&controller));
-    ASSERT_TRUE(!controller.output_enabled);
+    lift_controller_set_top_reference(&controller, 101u);
+    ASSERT_TRUE(controller.reference_valid);
+    ASSERT_EQ_INT(LIFT_STEPPER_TRAVEL_STEPS, controller.position_steps);
+    ASSERT_EQ_INT(LIFT_ENDPOINT_TOP, controller.endpoint);
 
-    lift_controller_restore_target_pulse(&controller,
-                                         LIFT_SERVO_WORK_MIN_PULSE_US, 103u);
+    ASSERT_EQ_INT(LIFT_TARGET_INVALID_TRANSITION,
+                  lift_controller_start_target(&controller,
+                                               LIFT_STEPPER_TRAVEL_STEPS, 102u));
 
-    lift_controller_start(&controller, LIFT_MOTION_UP, 103u);
+    ASSERT_EQ_INT(LIFT_TARGET_OK,
+                  lift_controller_start_target(&controller,
+                                               LIFT_STEPPER_SAFE_BOTTOM_STEPS, 102u));
+    ASSERT_EQ_INT(LIFT_MOTION_DOWN, controller.motion);
     ASSERT_TRUE(controller.output_enabled);
-    ASSERT_EQ_INT(LIFT_MOTION_UP, controller.motion);
-    lift_controller_tick(&controller, 1103u);
-    ASSERT_EQ_INT(2356, controller.target_pulse_us);
-    ASSERT_EQ_INT(2506, lift_controller_target_angle_tenths(&controller));
+    ASSERT_EQ_INT(LIFT_STEPPER_START_RATE_HZ, controller.pulse_rate_hz);
 
-    lift_controller_stop(&controller, 1103u);
-    lift_controller_tick(&controller, 2103u);
-    ASSERT_EQ_INT(LIFT_MOTION_STOPPED, controller.motion);
-    ASSERT_EQ_INT(2356, controller.target_pulse_us);
-    ASSERT_TRUE(controller.output_enabled);
+    lift_controller_tick(&controller, 852u, false, false);
+    ASSERT_EQ_INT(LIFT_STEPPER_CRUISE_RATE_HZ, controller.pulse_rate_hz);
 
-    lift_controller_start(&controller, LIFT_MOTION_DOWN, 2103u);
-    lift_controller_tick(&controller, 12103u);
-    ASSERT_EQ_INT(LIFT_SERVO_WORK_MIN_PULSE_US, controller.target_pulse_us);
+    for (uint32_t now_ms = 853u; now_ms < 10000u; ++now_ms) {
+        lift_controller_tick(&controller, now_ms, false, false);
+    }
     ASSERT_EQ_INT(LIFT_MOTION_STOPPED, controller.motion);
-    ASSERT_EQ_INT(2100, lift_controller_target_angle_tenths(&controller));
+    ASSERT_TRUE(!controller.output_enabled);
+    ASSERT_TRUE(controller.reference_valid);
+    ASSERT_EQ_INT(LIFT_STEPPER_SAFE_BOTTOM_STEPS, controller.position_steps);
+    ASSERT_EQ_INT(LIFT_ENDPOINT_BOTTOM, controller.endpoint);
 
-    lift_controller_start(&controller, LIFT_MOTION_UP, 12103u);
-    lift_controller_tick(&controller, 22103u);
-    ASSERT_EQ_INT(LIFT_SERVO_MAX_PULSE_US, controller.target_pulse_us);
+    ASSERT_EQ_INT(LIFT_TARGET_INVALID_TRANSITION,
+                  lift_controller_start_target(&controller,
+                                               LIFT_STEPPER_SAFE_BOTTOM_STEPS, 10001u));
+
+    ASSERT_EQ_INT(LIFT_TARGET_OK,
+                  lift_controller_start_target(&controller,
+                                               LIFT_STEPPER_TRAVEL_STEPS, 10001u));
+    for (uint32_t now_ms = 10002u; now_ms < 20000u; ++now_ms) {
+        lift_controller_tick(&controller, now_ms, false, false);
+    }
+    ASSERT_EQ_INT(LIFT_STEPPER_TRAVEL_STEPS, controller.position_steps);
     ASSERT_EQ_INT(LIFT_MOTION_STOPPED, controller.motion);
-    ASSERT_EQ_INT(2700, lift_controller_target_angle_tenths(&controller));
+    ASSERT_EQ_INT(LIFT_ENDPOINT_TOP, controller.endpoint);
+
+    lift_controller_abort(&controller, 20001u);
+    ASSERT_TRUE(!controller.reference_valid);
+    ASSERT_EQ_INT(LIFT_ENDPOINT_UNKNOWN, controller.endpoint);
     return 0;
 }

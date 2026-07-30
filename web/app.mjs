@@ -46,9 +46,9 @@ const elements = {
   pidPositionKiApplyButton: byId('pidPositionKiApplyButton'),
   pidSaveButton: byId('pidSaveButton'),
   pidStatus: byId('pidStatus'),
-  liftHeightInput: byId('liftHeightInput'),
-  liftUpButton: byId('liftUpButton'),
-  liftDownButton: byId('liftDownButton'),
+  liftReferenceTopButton: byId('liftReferenceTopButton'),
+  liftMoveTopButton: byId('liftMoveTopButton'),
+  liftMoveBottomButton: byId('liftMoveBottomButton'),
   liftStatus: byId('liftStatus'),
   magnetOnButton: byId('magnetOnButton'),
   magnetOffButton: byId('magnetOffButton'),
@@ -86,8 +86,9 @@ let targetPopoverTarget = null;
 let liftMotionActive = null;
 let connectionKind = null;
 const liftCommands = {
-  UP: 'LIFT UP',
-  DOWN: 'LIFT DOWN',
+  REFERENCE_TOP: 'LIFT REFERENCE TOP',
+  GO_TOP: 'LIFT GO TOP',
+  GO_BOTTOM: 'LIFT GO BOTTOM',
   STOP: 'LIFT STOP',
 };
 let session = new SerialSession();
@@ -197,19 +198,32 @@ function applyPidField(loop, term, input) {
 function liftStatusText() {
   const motion = liftMotionActive ?? state.lift.motion;
   const activity = motion === 'UP'
-    ? '正在上升，松开后保持当前位置'
+    ? '正在升向最高点'
     : motion === 'DOWN'
-      ? '正在下降，松开后保持当前位置'
+      ? '正在降向最低点'
       : state.lift.active
-        ? '已保持当前位置'
-        : 'PWM 未输出，按住按钮开始控制';
-  const angle = Number.isFinite(state.lift.targetDeg)
-    ? '目标 ' + state.lift.targetDeg.toFixed(1) + '°'
-    : '目标角度未读取';
-  const height = Number.isFinite(state.lift.heightMm)
-    ? '目标高度 ' + state.lift.heightMm.toFixed(1) + ' mm（未标定）'
-    : '高度未标定';
-  return [activity, angle, height].join(' · ');
+        ? '驱动已使能'
+        : '驱动已失能';
+  const reference = state.lift.reference === 'TOP' ? '最高点参考已确认' : '未确认最高点参考';
+  const endpoint = state.lift.endpoint === 'TOP'
+    ? '当前在最高点'
+    : state.lift.endpoint === 'BOTTOM'
+      ? '当前在安全最低点（预留 5 mm）'
+      : '端点未知或正在运行';
+  const position = Number.isFinite(state.lift.positionSteps)
+    ? '位置 ' + state.lift.positionSteps + ' 脉冲'
+    : '位置未知';
+  const target = Number.isFinite(state.lift.targetSteps)
+    ? '目标 ' + state.lift.targetSteps + ' 脉冲'
+    : '目标未知';
+  const rate = Number.isFinite(state.lift.rateHz) && state.lift.rateHz > 0
+    ? '速度 ' + state.lift.rateHz + ' Hz'
+    : '速度 0 Hz';
+  const limits = [
+    state.lift.lowerLimitActive ? '下限触发' : null,
+    state.lift.upperLimitActive ? '上限触发' : null,
+  ].filter(Boolean).join('、') || '限位正常';
+  return [activity, reference, endpoint, position, target, rate, limits].join(' · ');
 }
 
 function magnetStatusText() {
@@ -222,11 +236,11 @@ function magnetStatusText() {
   return '未读取电磁铁状态';
 }
 
-function startLiftMotion(direction) {
-  if (!state.connected || liftMotionActive === direction) return;
-  liftMotionActive = direction;
+function startLiftMotion(command) {
+  if (!state.connected || liftMotionActive !== null) return;
+  liftMotionActive = command;
   render();
-  sendCommand(liftCommands[direction], { dedupeKey: 'lift-motion' });
+  sendCommand(command, { dedupeKey: 'lift-motion' });
 }
 
 function stopLiftMotion() {
@@ -235,36 +249,6 @@ function stopLiftMotion() {
   render();
   if (session.connected) {
     sendCommand(liftCommands.STOP, { dedupeKey: 'lift-stop' });
-  }
-}
-
-function bindLiftHold(button, direction) {
-  button.addEventListener('pointerdown', (event) => {
-    if (button.disabled) return;
-    event.preventDefault();
-    button.setPointerCapture(event.pointerId);
-    startLiftMotion(direction);
-  });
-  ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture'].forEach((name) => {
-    button.addEventListener(name, stopLiftMotion);
-  });
-}
-
-function commitLiftHeight() {
-  const command = formatLiftHeight(elements.liftHeightInput.valueAsNumber);
-  if (command === null) {
-    elements.liftStatus.textContent = '高度必须是 0～10000 mm 的数字';
-    elements.liftHeightInput.focus();
-    return;
-  }
-  if (sendCommand(command)) {
-    setState({
-      ...state,
-      lift: {
-        ...state.lift,
-        heightMm: elements.liftHeightInput.valueAsNumber,
-      },
-    });
   }
 }
 
@@ -290,9 +274,13 @@ function render() {
   elements.cancelTargetButton.disabled = state.pendingTarget === null;
   elements.commandInput.disabled = !permissions.manualCommand;
   elements.commandSendButton.disabled = !permissions.manualCommand;
-  elements.liftHeightInput.disabled = !state.connected;
-  elements.liftUpButton.disabled = !state.connected;
-  elements.liftDownButton.disabled = !state.connected;
+  const referenceValid = state.lift.reference === 'TOP';
+  const liftActive = liftMotionActive !== null || state.lift.active;
+  elements.liftReferenceTopButton.disabled = !state.connected || liftActive || referenceValid;
+  elements.liftMoveTopButton.disabled = !state.connected || !referenceValid || liftActive
+    || state.lift.endpoint !== 'BOTTOM';
+  elements.liftMoveBottomButton.disabled = !state.connected || !referenceValid || liftActive
+    || state.lift.endpoint !== 'TOP';
   elements.magnetOnButton.disabled = !state.connected;
   elements.magnetOffButton.disabled = !state.connected;
   elements.workspace.classList.toggle('locked', !permissions.selectTarget);
@@ -333,6 +321,7 @@ function schedulePoll() {
   }
   pollTimer = setTimeout(() => {
     sendCommand('STATUS', { dedupeKey: 'status' });
+    sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
     render();
     schedulePoll();
   }, getPollInterval(state, document.hidden));
@@ -531,20 +520,18 @@ elements.stopButton.addEventListener('click', () => {
   if (sendCommand('STOP', { priority: 'stop' })) setCommandingState('STOPPING', true);
 });
 elements.statusButton.addEventListener('click', () => sendCommand('STATUS', { dedupeKey: 'status' }));
-bindLiftHold(elements.liftUpButton, 'UP');
-bindLiftHold(elements.liftDownButton, 'DOWN');
+elements.liftReferenceTopButton.addEventListener('click', () => {
+  if (sendCommand(liftCommands.REFERENCE_TOP, { dedupeKey: 'lift-reference' })) {
+    sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
+  }
+});
+elements.liftMoveTopButton.addEventListener('click', () => startLiftMotion(liftCommands.GO_TOP));
+elements.liftMoveBottomButton.addEventListener('click', () => startLiftMotion(liftCommands.GO_BOTTOM));
 elements.magnetOnButton.addEventListener('click', () => {
   sendCommand('MAGNET ON', { dedupeKey: 'magnet-command' });
 });
 elements.magnetOffButton.addEventListener('click', () => {
   sendCommand('MAGNET OFF', { dedupeKey: 'magnet-command' });
-});
-elements.liftHeightInput.addEventListener('change', commitLiftHeight);
-elements.liftHeightInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    commitLiftHeight();
-  }
 });
 elements.workspace.addEventListener('click', handleWorkspaceClick);
 elements.cancelTargetButton.addEventListener('click', () => {
@@ -628,6 +615,9 @@ function onSessionLine({ detail }) {
   }
   if (['reached', 'settled-with-error'].includes(detail.event.kind)) {
     sendCommand('STATUS', { dedupeKey: 'status' });
+  }
+  if (detail.event.kind === 'lift-status' && detail.event.motion === 'STOPPED') {
+    liftMotionActive = null;
   }
   if (detail.event.kind === 'error') {
     nextState = { ...nextState, zeroConfirmUntil: 0, targetValid: false };

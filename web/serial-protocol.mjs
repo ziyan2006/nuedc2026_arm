@@ -82,15 +82,22 @@ export function parseFirmwareLine(line) {
     const values = Object.fromEntries(
       tokens.slice(2).map((token) => token.split('=', 2)),
     );
-    const pulseUs = Number(values.PULSE_US);
-    const targetDeg = Number(values.TARGET_DEG);
+    const positionSteps = Number(values.POSITION_STEPS);
+    const targetSteps = Number(values.TARGET_STEPS);
+    const rateHz = Number(values.RATE_HZ);
     const heightMm = Number(values.HEIGHT_MM);
     return {
       kind: 'lift-status',
-      motion: values.MOTION ?? 'UNKNOWN',
-      active: values.ACTIVE === '1',
-      pulseUs: Number.isFinite(pulseUs) ? pulseUs : null,
-      targetDeg: Number.isFinite(targetDeg) ? targetDeg : null,
+        motion: values.MOTION ?? 'UNKNOWN',
+        active: values.ACTIVE === '1',
+        limitsEnabled: values.LIMITS !== 'DISABLED',
+        reference: values.REFERENCE ?? (values.HOMED === '1' ? 'BOTTOM' : 'NONE'),
+        endpoint: values.ENDPOINT ?? 'UNKNOWN',
+        positionSteps: Number.isFinite(positionSteps) ? positionSteps : null,
+        targetSteps: Number.isFinite(targetSteps) ? targetSteps : null,
+        rateHz: Number.isFinite(rateHz) ? rateHz : null,
+      lowerLimitActive: values.LOWER_LIMIT === '1',
+      upperLimitActive: values.UPPER_LIMIT === '1',
       heightMm: Number.isFinite(heightMm) ? heightMm : null,
     };
   }
