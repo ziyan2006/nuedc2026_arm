@@ -17,6 +17,7 @@
 | PA4 | GPIO | 输出 | `LIFT_EN` | PD42S1 `EN`，低电平使能 |
 | PA5 / PA6 | GPIO | 输入 | `LIFT_LOW_LIMIT` / `LIFT_HIGH_LIMIT` | NC 限位；低电平为触发或断线 |
 | PB5 | GPIO | 输出 | `MAGNET_EN` | 电磁铁 MOSFET / 继电器驱动，高电平吸附 |
+| PA8 | TIM1_CH1 | 输出 | `WRIST_SERVO_PWM` | 270°位置舵机 PWM，50 Hz，上电 1500 µs 回中 |
 | PB6 / PB7 | I2C1 | 双向 | `VISION_SCL` / `VISION_SDA` | 视觉模块预留接口，当前未初始化 |
 
 - 三个 UART 均固定为 `115200 baud, 8 data bits, no parity, 1 stop bit`。
@@ -67,13 +68,17 @@
 | 接口 | 引脚 | 推荐用途 |
 | --- | --- | --- |
 | `J_STEPPER_LIFT` | PA0 `STP`、PA1 `DIR`、PA4 `EN`、PA5 `LOW_LIMIT`、PA6 `HIGH_LIMIT`、3V3、GND | PD42S1 TTL 光耦版；当前固件已实现，待限位和丝杆实机验收 |
-| `J_CAN_WRIST` | PA12 `CAN_TX`、PA11 `CAN_RX`、3V3、GND、CANH、CANL | MS4005 腕部 CAN 预留；板上配置 3.3 V CAN 收发器和可选终端电阻 |
+| `J_WRIST_SERVO` | PA8 `PWM`、5V_SERVO、GND | 270°位置舵机；舵机使用独立 5～6 V 电源，必须与 MCU 共地 |
 | `J_I2C1` | PB6 `SCL`、PB7 `SDA`、3V3、GND | 视觉模块、IMU、I/O 扩展；上拉电阻做成可选焊盘 |
 | `J_SPI1` | PA4 `NSS`、PA5 `SCK`、PA6 `MISO`、PA7 `MOSI`、3V3、GND | 仅在不启用步进升降预留时可复用 |
 | `J_SPI2` | PB12 `NSS`、PB13 `SCK`、PB14 `MISO`、PB15 `MOSI`、3V3、GND | 第二组高速外设 |
 | `J_AUX_ADC_GPIO` | PB0、PB1、PB8、PB9、PC13、3V3、GND | 通用 I/O、模拟量、状态灯、按键；PC13 在常见 Blue Pill 模块上通常连接板载 LED |
 
-PA8 也可预留为通用/PWM 引脚，但避免与外部时钟输出或后续定时器方案冲突。PC14、PC15 仅在不使用低速外部晶振时再考虑复用。
+PA8 已由腕部舵机占用为 TIM1_CH1。PC14、PC15 仅在不使用低速外部晶振时再考虑复用。
+
+### 腕部 270°舵机接线
+
+舵机信号线连接 `PA8`，周期固定为 `20 ms`。固件按 `500 μs=0°`、`1500 μs=135°`、`2500 μs=270°` 线性映射，上电立即输出 `1500 μs` 自动回中。舵机电源必须使用独立 `5～6 V` 电源，不得从 STM32 开发板取大电流；电源地和 STM32 `GND` 必须共地。
 
 ### 步进升降驱动接线与启动
 

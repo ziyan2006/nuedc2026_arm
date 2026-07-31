@@ -52,12 +52,12 @@ static void configure_gpio(void)
     GPIO_Init(GPIOB, &gpio);
 }
 
-static void configure_usart(USART_TypeDef *usart)
+static void configure_usart(USART_TypeDef *usart, uint32_t baudrate)
 {
     USART_InitTypeDef configuration;
 
     USART_StructInit(&configuration);
-    configuration.USART_BaudRate = 115200u;
+    configuration.USART_BaudRate = baudrate;
     configuration.USART_WordLength = USART_WordLength_8b;
     configuration.USART_StopBits = USART_StopBits_1;
     configuration.USART_Parity = USART_Parity_No;
@@ -113,9 +113,9 @@ void bsp_serial_init(void)
     RCC_APB1PeriphClockCmd(RCC_APB1Periph_USART2 | RCC_APB1Periph_USART3, ENABLE);
     RCC_AHBPeriphClockCmd(RCC_AHBPeriph_DMA1, ENABLE);
     configure_gpio();
-    configure_usart(USART1);
-    configure_usart(USART2);
-    configure_usart(USART3);
+    configure_usart(USART1, 115200u);
+    configure_usart(USART2, 115200u);
+    configure_usart(USART3, 115200u);
     configure_motor_dma(&motor_states[BSP_MOTOR_SHOULDER]);
     configure_motor_dma(&motor_states[BSP_MOTOR_ELBOW]);
     USART_ITConfig(USART1, USART_IT_RXNE, ENABLE);
@@ -169,6 +169,31 @@ bool bsp_motor_send(bsp_motor_t motor, const uint8_t *data, size_t length)
     }
     while (USART_GetFlagStatus(usart, USART_FLAG_TC) == RESET) {
     }
+    return true;
+}
+
+bool bsp_motor_set_baudrate(bsp_motor_t motor, uint32_t baudrate)
+{
+    motor_serial_state_t *state;
+    volatile uint32_t status;
+
+    if (motor > BSP_MOTOR_ELBOW || baudrate == 0u) {
+        return false;
+    }
+
+    state = &motor_states[(unsigned int)motor];
+    USART_ITConfig(state->usart, USART_IT_IDLE, DISABLE);
+    USART_DMACmd(state->usart, USART_DMAReq_Rx, DISABLE);
+    DMA_Cmd(state->dma_channel, DISABLE);
+    state->ready = false;
+    state->ready_length = 0u;
+    status = state->usart->SR;
+    status = state->usart->DR;
+    (void)status;
+
+    USART_Cmd(state->usart, DISABLE);
+    configure_usart(state->usart, baudrate);
+    configure_motor_dma(state);
     return true;
 }
 

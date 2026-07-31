@@ -144,6 +144,23 @@ bool f32c_parse_feedback(const uint8_t *frame, size_t length, f32c_feedback_t *f
     return true;
 }
 
+bool f32c_parse_feedback_at(const uint8_t *buffer, size_t length, size_t offset,
+                            f32c_feedback_t *feedback)
+{
+    if (buffer == NULL || feedback == NULL || offset > length || length - offset < 9u) {
+        return false;
+    }
+    return f32c_parse_feedback(&buffer[offset], 9u, feedback);
+}
+
+f32c_feedback_type_t f32c_next_angle_feedback_type(
+    f32c_feedback_type_t current_type)
+{
+    return current_type == F32C_FEEDBACK_TOTAL_ANGLE
+        ? F32C_FEEDBACK_MECHANICAL_ANGLE
+        : F32C_FEEDBACK_TOTAL_ANGLE;
+}
+
 bool f32c_parse_parameters(const uint8_t *frame, size_t length,
                            f32c_parameters_t *parameters)
 {

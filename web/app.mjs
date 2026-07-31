@@ -1,14 +1,12 @@
 import {
   connectionDisplay,
   formatGoto,
-  formatPidGet,
-  formatPidSave,
-  formatPidSet,
   formatLiftHeight,
   getPollInterval,
   hasTelemetryMismatch,
   normalizeWorkspaceTarget,
   placeTargetPopover,
+  shouldDisplaySerialEvent,
 } from './app-logic.mjs';
 import { forwardKinematics, solveTarget } from './arm-kinematics.mjs';
 import {
@@ -34,18 +32,12 @@ const elements = {
   zeroPrepareButton: byId('zeroPrepareButton'),
   zeroConfirmButton: byId('zeroConfirmButton'),
   zeroCountdown: byId('zeroCountdown'),
-  pidJointSelect: byId('pidJointSelect'),
-  pidReadButton: byId('pidReadButton'),
-  pidSpeedKpInput: byId('pidSpeedKpInput'),
-  pidSpeedKiInput: byId('pidSpeedKiInput'),
-  pidPositionKpInput: byId('pidPositionKpInput'),
-  pidPositionKiInput: byId('pidPositionKiInput'),
-  pidSpeedKpApplyButton: byId('pidSpeedKpApplyButton'),
-  pidSpeedKiApplyButton: byId('pidSpeedKiApplyButton'),
-  pidPositionKpApplyButton: byId('pidPositionKpApplyButton'),
-  pidPositionKiApplyButton: byId('pidPositionKiApplyButton'),
-  pidSaveButton: byId('pidSaveButton'),
-  pidStatus: byId('pidStatus'),
+  shoulderMotorOnline: byId('shoulderMotorOnline'),
+  shoulderMotorAngle: byId('shoulderMotorAngle'),
+  shoulderMotorError: byId('shoulderMotorError'),
+  elbowMotorOnline: byId('elbowMotorOnline'),
+  elbowMotorAngle: byId('elbowMotorAngle'),
+  elbowMotorError: byId('elbowMotorError'),
   liftReferenceTopButton: byId('liftReferenceTopButton'),
   liftMoveTopButton: byId('liftMoveTopButton'),
   liftMoveBottomButton: byId('liftMoveBottomButton'),
@@ -53,6 +45,12 @@ const elements = {
   magnetOnButton: byId('magnetOnButton'),
   magnetOffButton: byId('magnetOffButton'),
   magnetStatus: byId('magnetStatus'),
+  wristAngleInput: byId('wristAngleInput'),
+  wristSetAngleButton: byId('wristSetAngleButton'),
+  wristCenterButton: byId('wristCenterButton'),
+  wristStatus: byId('wristStatus'),
+  wristPulse: byId('wristPulse'),
+  wristHolding: byId('wristHolding'),
   workspaceStage: byId('workspaceStage'),
   workspace: byId('workspace'),
   targetPopover: byId('targetPopover'),
@@ -77,9 +75,11 @@ const elements = {
   clearLogButton: byId('clearLogButton'),
   serialLog: byId('serialLog'),
 };
+const wristPresetButtons = [...document.querySelectorAll('.wrist-preset')];
 
 let state = createControlState();
 let pollTimer = null;
+let renderFrame = null;
 let zeroTimer = null;
 let disconnecting = false;
 let targetPopoverTarget = null;
@@ -94,18 +94,6 @@ const liftCommands = {
 let session = new SerialSession();
 const debugBridge = new DebugBridge();
 const workspaceView = new WorkspaceView(elements.workspace);
-const pidInputs = [
-  elements.pidSpeedKpInput,
-  elements.pidSpeedKiInput,
-  elements.pidPositionKpInput,
-  elements.pidPositionKiInput,
-];
-const pidApplyButtons = [
-  elements.pidSpeedKpApplyButton,
-  elements.pidSpeedKiApplyButton,
-  elements.pidPositionKpApplyButton,
-  elements.pidPositionKiApplyButton,
-];
 
 function metricText(element, text) {
   element.querySelector('strong').textContent = text;
@@ -116,7 +104,7 @@ function log(direction, text, kind = 'normal') {
   line.className = `log-entry log-${kind}`;
   line.textContent = `${new Date().toLocaleTimeString()} ${direction} ${text}`;
   elements.serialLog.append(line);
-  while (elements.serialLog.childElementCount > 500) {
+  while (elements.serialLog.childElementCount > 200) {
     elements.serialLog.firstElementChild.remove();
   }
   elements.serialLog.scrollTop = elements.serialLog.scrollHeight;
@@ -152,49 +140,6 @@ function showTargetPopover(target) {
   positionTargetPopover();
 }
 
-function selectedPidJoint() {
-  return elements.pidJointSelect.value;
-}
-
-function setPidStatus(text, error = false) {
-  elements.pidStatus.textContent = text;
-  elements.pidStatus.classList.toggle('error', error);
-}
-
-function showSelectedPidParameters() {
-  const parameters = state.pid[selectedPidJoint()];
-  const values = parameters
-    ? [parameters.speedKp, parameters.speedKi, parameters.positionKp, parameters.positionKi]
-    : ['', '', '', ''];
-  pidInputs.forEach((input, index) => {
-    input.value = values[index];
-  });
-  if (parameters) {
-    setPidStatus(`设备参数已读取：速度 ${parameters.speedKp}/${parameters.speedKi}，位置 ${parameters.positionKp}/${parameters.positionKi}`);
-  }
-  else {
-    setPidStatus('请先读取参数');
-  }
-}
-
-function pidInputValue(input) {
-  const value = input.valueAsNumber;
-  return Number.isInteger(value) && value >= 0 && value <= 255 ? value : null;
-}
-
-function applyPidField(loop, term, input) {
-  if (!derivePermissions(state).pidTune) return;
-  const value = pidInputValue(input);
-  if (value === null) {
-    setPidStatus('参数必须是 0～255 的整数', true);
-    input.focus();
-    return;
-  }
-  if (sendCommand(formatPidSet(selectedPidJoint(), loop, term, value))) {
-    setPidStatus('已发送临时参数，等待设备回读校验…');
-  }
-}
-
 function liftStatusText() {
   const motion = liftMotionActive ?? state.lift.motion;
   const activity = motion === 'UP'
@@ -226,6 +171,24 @@ function liftStatusText() {
   return [activity, reference, endpoint, position, target, rate, limits].join(' · ');
 }
 
+function scheduleRender() {
+  if (renderFrame !== null) return;
+  renderFrame = requestAnimationFrame(() => {
+    renderFrame = null;
+    render();
+  });
+}
+
+function calibrationStatusText() {
+  if (state.calibration === 'SAVED') {
+    return '标定状态：已保存，上电自动恢复';
+  }
+  if (state.calibration === 'TEMPORARY') {
+    return '标定状态：临时有效，尚未保存';
+  }
+  return '标定状态：未标定，需要临时标定';
+}
+
 function magnetStatusText() {
   if (state.magnet.active === true) {
     return '已吸附：PB5 高电平输出';
@@ -234,6 +197,27 @@ function magnetStatusText() {
     return '已释放：PB5 低电平输出';
   }
   return '未读取电磁铁状态';
+}
+
+function sendWristAngle(value) {
+  const angle = Number(value);
+  if (!Number.isFinite(angle) || angle < 0 || angle > 270) {
+    return false;
+  }
+  elements.wristAngleInput.value = angle.toFixed(1);
+  return sendCommand(`WRIST ANGLE ${angle.toFixed(1)}`, {
+    dedupeKey: 'wrist-angle',
+  });
+}
+
+function renderMotorStatus(motor, onlineElement, angleElement, errorElement, stale) {
+  const online = state.connected && !stale && motor.online;
+  const hasError = online && Number.isFinite(motor.error) && motor.error !== 0;
+  onlineElement.textContent = online ? '在线' : '离线';
+  onlineElement.classList.toggle('connected', online && !hasError);
+  onlineElement.classList.toggle('error', hasError);
+  angleElement.textContent = Number.isFinite(motor.angle) ? `${motor.angle.toFixed(1)}°` : '--°';
+  errorElement.textContent = Number.isFinite(motor.error) ? String(motor.error) : '--';
 }
 
 function startLiftMotion(command) {
@@ -265,11 +249,7 @@ function render() {
   elements.statusButton.disabled = !permissions.status;
   elements.zeroPrepareButton.disabled = !permissions.zeroPrepare;
   elements.zeroConfirmButton.disabled = !permissions.zeroConfirm;
-  elements.pidJointSelect.disabled = !state.connected;
-  elements.pidReadButton.disabled = !permissions.pidTune;
-  elements.pidSaveButton.disabled = !permissions.pidTune;
-  pidInputs.forEach((input) => { input.disabled = !permissions.pidTune; });
-  pidApplyButtons.forEach((button) => { button.disabled = !permissions.pidTune; });
+  elements.zeroCountdown.textContent = calibrationStatusText();
   elements.confirmTargetButton.disabled = !permissions.confirmTarget;
   elements.cancelTargetButton.disabled = state.pendingTarget === null;
   elements.commandInput.disabled = !permissions.manualCommand;
@@ -283,6 +263,12 @@ function render() {
     || state.lift.endpoint !== 'TOP';
   elements.magnetOnButton.disabled = !state.connected;
   elements.magnetOffButton.disabled = !state.connected;
+  elements.wristAngleInput.disabled = !state.connected;
+  elements.wristSetAngleButton.disabled = !state.connected;
+  elements.wristCenterButton.disabled = !state.connected;
+  wristPresetButtons.forEach((button) => {
+    button.disabled = !state.connected;
+  });
   elements.workspace.classList.toggle('locked', !permissions.selectTarget);
 
   elements.connectionBadge.textContent = connection.label;
@@ -312,6 +298,27 @@ function render() {
     : '';
   elements.liftStatus.textContent = liftStatusText();
   elements.magnetStatus.textContent = magnetStatusText();
+  elements.wristStatus.textContent = Number.isFinite(state.wrist.angle)
+    ? `已设置 ${state.wrist.angle.toFixed(1)}°`
+    : '未读取腕部状态';
+  elements.wristPulse.textContent = Number.isFinite(state.wrist.pulseUs)
+    ? `${state.wrist.pulseUs} μs`
+    : '-- μs';
+  elements.wristHolding.textContent = state.wrist.holding ? '保持中' : '--';
+  renderMotorStatus(
+    state.motors.shoulder,
+    elements.shoulderMotorOnline,
+    elements.shoulderMotorAngle,
+    elements.shoulderMotorError,
+    connection.stale,
+  );
+  renderMotorStatus(
+    state.motors.elbow,
+    elements.elbowMotorOnline,
+    elements.elbowMotorAngle,
+    elements.elbowMotorError,
+    connection.stale,
+  );
 }
 
 function schedulePoll() {
@@ -320,22 +327,21 @@ function schedulePoll() {
     return;
   }
   pollTimer = setTimeout(() => {
-    sendCommand('STATUS', { dedupeKey: 'status' });
-    sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
-    render();
+    sendCommand('STATUS', { dedupeKey: 'status', quiet: true });
+    sendCommand('LIFT STATUS', { dedupeKey: 'lift-status', quiet: true });
     schedulePoll();
   }, getPollInterval(state, document.hidden));
 }
 
 function setState(nextState) {
   state = nextState;
-  render();
+  scheduleRender();
   schedulePoll();
 }
 
-function sendCommand(command, options) {
+function sendCommand(command, options = {}) {
   const queued = session.send(command, options);
-  if (queued) {
+  if (queued && !options.quiet) {
     log('TX >', command, 'tx');
   }
   return queued;
@@ -361,6 +367,7 @@ async function connect() {
     sendCommand('STATUS', { dedupeKey: 'status' });
     sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
     sendCommand('MAGNET STATUS', { dedupeKey: 'magnet-status' });
+    sendCommand('WRIST STATUS', { dedupeKey: 'wrist-status' });
   }
   catch (error) {
     if (error.name !== 'NotFoundError') {
@@ -385,6 +392,7 @@ async function connectBluetooth() {
     sendCommand('STATUS', { dedupeKey: 'status' });
     sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
     sendCommand('MAGNET STATUS', { dedupeKey: 'magnet-status' });
+    sendCommand('WRIST STATUS', { dedupeKey: 'wrist-status' });
   }
   catch (error) {
     if (error.name !== 'NotFoundError') {
@@ -500,7 +508,8 @@ function normalizeControllerState(nextState, event) {
     if (event.message === 'ZERO_PENDING') {
       return { ...nextState, controllerState: 'ZERO_PENDING' };
     }
-    if (event.message === 'ZEROED') {
+    if (event.message === 'ZEROED' || event.message === 'CALIBRATION_TEMPORARY'
+      || event.message === 'CALIBRATION_SAVED') {
       return { ...nextState, controllerState: 'DISABLED' };
     }
   }
@@ -533,6 +542,23 @@ elements.magnetOnButton.addEventListener('click', () => {
 elements.magnetOffButton.addEventListener('click', () => {
   sendCommand('MAGNET OFF', { dedupeKey: 'magnet-command' });
 });
+elements.wristSetAngleButton.addEventListener('click', () => {
+  sendWristAngle(elements.wristAngleInput.value);
+});
+elements.wristAngleInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    sendWristAngle(elements.wristAngleInput.value);
+  }
+});
+elements.wristCenterButton.addEventListener('click', () => {
+  sendCommand('WRIST CENTER', { dedupeKey: 'wrist-angle' });
+});
+wristPresetButtons.forEach((button) => {
+  button.addEventListener('click', () => {
+    sendWristAngle(button.dataset.wristAngle);
+  });
+});
 elements.workspace.addEventListener('click', handleWorkspaceClick);
 elements.cancelTargetButton.addEventListener('click', () => {
   resetTargetDisplay();
@@ -547,45 +573,18 @@ elements.confirmTargetButton.addEventListener('click', () => {
   }
 });
 elements.zeroPrepareButton.addEventListener('click', () => {
-  if (!sendCommand('ZERO PREPARE')) return;
-  setState({ ...state, zeroConfirmUntil: Date.now() + 10000 });
-  startZeroCountdown();
+  if (!derivePermissions(state).zeroPrepare) return;
+  if (!window.confirm('确认机械臂已在基准零位且保持失能？这只会临时应用标定，不会保存到 Flash。')) {
+    return;
+  }
+  sendCommand('ZERO TEMPORARY');
 });
 elements.zeroConfirmButton.addEventListener('click', () => {
   if (!derivePermissions(state).zeroConfirm) return;
-  sendCommand('ZERO CONFIRM');
-  clearInterval(zeroTimer);
-  elements.zeroCountdown.textContent = '';
-  setState({ ...state, zeroConfirmUntil: 0 });
-});
-elements.pidJointSelect.addEventListener('change', showSelectedPidParameters);
-elements.pidReadButton.addEventListener('click', () => {
-  if (!derivePermissions(state).pidTune) return;
-  if (sendCommand(formatPidGet(selectedPidJoint()))) {
-    setPidStatus('正在读取设备参数…');
-  }
-});
-elements.pidSpeedKpApplyButton.addEventListener('click', () => {
-  applyPidField('SPEED', 'KP', elements.pidSpeedKpInput);
-});
-elements.pidSpeedKiApplyButton.addEventListener('click', () => {
-  applyPidField('SPEED', 'KI', elements.pidSpeedKiInput);
-});
-elements.pidPositionKpApplyButton.addEventListener('click', () => {
-  applyPidField('POSITION', 'KP', elements.pidPositionKpInput);
-});
-elements.pidPositionKiApplyButton.addEventListener('click', () => {
-  applyPidField('POSITION', 'KI', elements.pidPositionKiInput);
-});
-elements.pidSaveButton.addEventListener('click', () => {
-  if (!derivePermissions(state).pidTune) return;
-  const jointName = selectedPidJoint() === 'SHOULDER' ? '肩部' : '肘部';
-  if (!window.confirm(`确认把当前 ${jointName} PID 参数永久保存到电机？保存前请确认参数已经稳定运行。`)) {
+  if (!window.confirm('确认保存当前临时标定结果？以后上电会自动恢复该零位。')) {
     return;
   }
-  if (sendCommand(formatPidSave(selectedPidJoint()))) {
-    setPidStatus('正在保存到设备…');
-  }
+  sendCommand('ZERO SAVE');
 });
 elements.commandForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -600,7 +599,9 @@ function onSessionLine({ detail }) {
   const logKind = detail.event.kind === 'error'
     ? 'error'
     : detail.event.kind === 'settled-with-error' ? 'warning' : 'normal';
-  log('RX <', detail.line, logKind);
+  if (shouldDisplaySerialEvent(detail.event)) {
+    log('RX <', detail.line, logKind);
+  }
   let nextState = normalizeControllerState(
     reduceFirmwareEvent(state, detail.event),
     detail.event,
@@ -622,23 +623,12 @@ function onSessionLine({ detail }) {
   if (detail.event.kind === 'error') {
     nextState = { ...nextState, zeroConfirmUntil: 0, targetValid: false };
   }
-  if (detail.event.kind === 'ok' && detail.event.message === 'ZEROED') {
+  if (detail.event.kind === 'ok' && ['ZEROED', 'CALIBRATION_TEMPORARY', 'CALIBRATION_SAVED']
+    .includes(detail.event.message)) {
     sendCommand('STATUS', { dedupeKey: 'status' });
   }
   setState(nextState);
   void debugBridge.publishLine(detail, nextState);
-  if (detail.event.kind === 'pid' && detail.event.joint === selectedPidJoint()) {
-    showSelectedPidParameters();
-  }
-  else if (detail.event.kind === 'ok' && detail.event.message.startsWith('PID_APPLIED')) {
-    setPidStatus('临时参数已应用，并通过设备回读校验');
-  }
-  else if (detail.event.kind === 'ok' && detail.event.message.startsWith('PID_SAVED')) {
-    setPidStatus('参数已永久保存到电机');
-  }
-  else if (detail.event.kind === 'error' && detail.event.code.startsWith('PID_')) {
-    setPidStatus(`调参失败：${detail.event.code}`, true);
-  }
 }
 
 function onSessionError({ detail }) {

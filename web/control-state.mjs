@@ -4,6 +4,7 @@ export function createControlState() {
   return {
     connected: false,
     controllerState: 'UNKNOWN',
+    calibration: 'NONE',
     fault: null,
     j1: null,
     j2: null,
@@ -14,9 +15,21 @@ export function createControlState() {
     targetValid: false,
     motionWarning: null,
     zeroConfirmUntil: 0,
-    pid: {
-      SHOULDER: null,
-      ELBOW: null,
+    motors: {
+      shoulder: {
+        type: 'RMD-S-5005',
+        bus: 'RS485',
+        online: false,
+        angle: null,
+        error: null,
+      },
+      elbow: {
+        type: 'MS4005V3',
+        bus: 'CAN',
+        online: false,
+        angle: null,
+        error: null,
+      },
     },
     lift: {
       motion: 'STOPPED',
@@ -34,6 +47,11 @@ export function createControlState() {
     magnet: {
       active: null,
     },
+    wrist: {
+      angle: null,
+      pulseUs: null,
+      holding: false,
+    },
   };
 }
 
@@ -42,6 +60,7 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
     return {
       ...state,
       controllerState: event.state,
+      calibration: event.calibration ?? state.calibration,
       fault: event.fault ?? state.fault,
       j1: event.j1 ?? state.j1,
       j2: event.j2 ?? state.j2,
@@ -71,17 +90,12 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
     };
   }
 
-  if (event.kind === 'pid') {
+  if (event.kind === 'motor-status') {
     return {
       ...state,
-      pid: {
-        ...state.pid,
-        [event.joint]: {
-          speedKp: event.speedKp,
-          speedKi: event.speedKi,
-          positionKp: event.positionKp,
-          positionKi: event.positionKi,
-        },
+      motors: {
+        shoulder: { ...event.shoulder },
+        elbow: { ...event.elbow },
       },
     };
   }
@@ -112,6 +126,17 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
     };
   }
 
+  if (event.kind === 'wrist-status') {
+    return {
+      ...state,
+      wrist: {
+        angle: event.angle,
+        pulseUs: event.pulseUs,
+        holding: event.holding,
+      },
+    };
+  }
+
   return state;
 }
 
@@ -135,7 +160,6 @@ export function derivePermissions(state, now = Date.now()) {
       confirmTarget: false,
       zeroPrepare: false,
       zeroConfirm: false,
-      pidTune: false,
       manualCommand: false,
     };
   }
@@ -144,7 +168,7 @@ export function derivePermissions(state, now = Date.now()) {
   const safe = fresh && state.fault === 0;
   const ready = safe && state.controllerState === 'READY';
   const disabled = safe && state.controllerState === 'DISABLED';
-  const zeroPending = safe && state.controllerState === 'ZERO_PENDING';
+  const calibrated = ['TEMPORARY', 'SAVED'].includes(state.calibration);
   const jointTelemetryReady = (
     Number.isFinite(state.j1)
     && Number.isFinite(state.j2)
@@ -153,7 +177,7 @@ export function derivePermissions(state, now = Date.now()) {
   return {
     connect: false,
     disconnect: true,
-    enable: fresh && state.controllerState === 'DISABLED',
+    enable: disabled && calibrated,
     disable: true,
     stop: true,
     status: true,
@@ -165,8 +189,7 @@ export function derivePermissions(state, now = Date.now()) {
       && state.pendingTarget !== null
     ),
     zeroPrepare: disabled,
-    zeroConfirm: zeroPending && now <= state.zeroConfirmUntil,
-    pidTune: disabled,
+    zeroConfirm: disabled && state.calibration === 'TEMPORARY',
     manualCommand: true,
   };
 }

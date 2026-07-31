@@ -9,6 +9,9 @@ int main(void)
     arm_point_t point;
     arm_ik_solution_t solution;
 
+    ASSERT_NEAR(1.0f, ARM_SHOULDER_DIRECTION, 0.001f);
+    ASSERT_NEAR(-1.0f, ARM_ELBOW_DIRECTION, 0.001f);
+
     arm_forward(0.0f, 0.0f, &point);
     ASSERT_NEAR(ARM_LINK_1_MM + ARM_LINK_2_MM, point.x_mm, 0.02f);
     ASSERT_NEAR(0.0f, point.y_mm, 0.02f);

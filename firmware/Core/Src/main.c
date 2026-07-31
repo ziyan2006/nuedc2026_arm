@@ -5,13 +5,19 @@
 
 #include "arm_config.h"
 #include "arm_controller.h"
+#include "bsp_arm_calibration_storage.h"
+#include "bsp_can.h"
 #include "bsp_lift_stepper.h"
 #include "bsp_magnet.h"
 #include "bsp_serial.h"
 #include "bsp_time.h"
+#include "bsp_wrist_servo.h"
+#include "dual_motor_smoke_test.h"
 #include "command_parser.h"
 #include "f32c_protocol.h"
 #include "lift_controller.h"
+#include "ms4005_can_protocol.h"
+#include "rmds_protocol.h"
 #include "misc.h"
 #include "stm32f10x.h"
 
@@ -24,7 +30,54 @@ typedef struct {
     uint8_t motor_id;
     float direction;
     float zero_offset_deg;
+    float total_angle_deg;
+    float mechanical_angle_deg;
+    uint32_t mechanical_angle_ms;
+    bool total_angle_valid;
+    bool mechanical_angle_valid;
+    f32c_feedback_type_t next_feedback_type;
 } f32c_motor_context_t;
+
+typedef struct {
+    bsp_motor_t bus;
+    uint8_t motor_id;
+    float direction;
+    float zero_offset_deg;
+    float total_angle_deg;
+    float mechanical_angle_deg;
+    uint32_t mechanical_angle_ms;
+    bool total_angle_valid;
+    bool mechanical_angle_valid;
+    uint32_t max_speed_centidegps;
+    uint8_t feedback_request_count;
+    int8_t temperature_c;
+    uint16_t bus_voltage_decivolts;
+    uint8_t error_state;
+} rmds_motor_context_t;
+
+typedef struct {
+    uint8_t motor_id;
+    float direction;
+    float zero_offset_deg;
+    float total_angle_deg;
+    float mechanical_angle_deg;
+    uint32_t mechanical_angle_ms;
+    bool total_angle_valid;
+    bool mechanical_angle_valid;
+    uint16_t max_speed_dps;
+    uint8_t feedback_request_count;
+    int8_t temperature_c;
+    int16_t bus_voltage_centivolts;
+    int16_t bus_current_centiamps;
+    uint8_t motor_state;
+    uint8_t error_state;
+} ms4005_motor_context_t;
+
+typedef enum {
+    ARM_CALIBRATION_NONE = 0,
+    ARM_CALIBRATION_TEMPORARY,
+    ARM_CALIBRATION_SAVED
+} arm_calibration_state_t;
 
 typedef enum {
     PID_PENDING_NONE = 0,
@@ -46,14 +99,20 @@ static pid_pending_t pid_pending[2];
 static lift_controller_t lift_controller;
 static bool lift_height_set;
 static float lift_height_mm;
+static arm_calibration_state_t calibration_state;
 
-static f32c_motor_context_t shoulder_motor = {
-    BSP_MOTOR_SHOULDER, ARM_SHOULDER_MOTOR_ID,
-    ARM_SHOULDER_DIRECTION, ARM_SHOULDER_ZERO_OFFSET_DEG
+static rmds_motor_context_t shoulder_motor = {
+    .bus = BSP_MOTOR_SHOULDER,
+    .motor_id = ARM_SHOULDER_MOTOR_ID,
+    .direction = ARM_SHOULDER_DIRECTION,
+    .zero_offset_deg = ARM_SHOULDER_ZERO_OFFSET_DEG,
+    .max_speed_centidegps = 3000u
 };
-static f32c_motor_context_t elbow_motor = {
-    BSP_MOTOR_ELBOW, ARM_ELBOW_MOTOR_ID,
-    ARM_ELBOW_DIRECTION, ARM_ELBOW_ZERO_OFFSET_DEG
+static ms4005_motor_context_t elbow_motor = {
+    .motor_id = ARM_ELBOW_MOTOR_ID,
+    .direction = ARM_ELBOW_DIRECTION,
+    .zero_offset_deg = ARM_ELBOW_ZERO_OFFSET_DEG,
+    .max_speed_dps = 30u
 };
 
 static void wait_ms(uint32_t duration_ms)
@@ -64,9 +123,130 @@ static void wait_ms(uint32_t duration_ms)
     }
 }
 
+static float normalize_degrees(float value)
+{
+    while (value < 0.0f) {
+        value += 360.0f;
+    }
+    while (value >= 360.0f) {
+        value -= 360.0f;
+    }
+    return value;
+}
+
+static float shortest_angle_delta(float target_deg, float current_deg)
+{
+    float delta = normalize_degrees(target_deg) - normalize_degrees(current_deg);
+
+    while (delta > 180.0f) {
+        delta -= 360.0f;
+    }
+    while (delta < -180.0f) {
+        delta += 360.0f;
+    }
+    return delta;
+}
+
+static const char *calibration_name(arm_calibration_state_t state)
+{
+    switch (state) {
+    case ARM_CALIBRATION_TEMPORARY:
+        return "TEMPORARY";
+    case ARM_CALIBRATION_SAVED:
+        return "SAVED";
+    case ARM_CALIBRATION_NONE:
+    default:
+        return "NONE";
+    }
+}
+
+static bool calibration_feedback_ready(uint32_t now_ms)
+{
+    return shoulder_motor.mechanical_angle_valid && elbow_motor.mechanical_angle_valid &&
+           (uint32_t)(now_ms - shoulder_motor.mechanical_angle_ms) <=
+               ARM_FEEDBACK_TIMEOUT_MS &&
+           (uint32_t)(now_ms - elbow_motor.mechanical_angle_ms) <=
+               ARM_FEEDBACK_TIMEOUT_MS;
+}
+
+static void apply_calibration_offsets(int16_t shoulder_offset_tenths,
+                                      int16_t elbow_offset_tenths,
+                                      arm_calibration_state_t state)
+{
+    shoulder_motor.zero_offset_deg = (float)shoulder_offset_tenths / 10.0f;
+    elbow_motor.zero_offset_deg = (float)elbow_offset_tenths / 10.0f;
+    calibration_state = state;
+}
+
+static bool capture_temporary_calibration(uint32_t now_ms)
+{
+    int16_t shoulder_offset_tenths;
+    int16_t elbow_offset_tenths;
+
+    if (arm_controller_state(&controller) != ARM_STATE_DISABLED ||
+        !calibration_feedback_ready(now_ms)) {
+        return false;
+    }
+    shoulder_offset_tenths = (int16_t)lroundf(
+        normalize_degrees(shoulder_motor.mechanical_angle_deg) * 10.0f);
+    elbow_offset_tenths = (int16_t)lroundf(
+        normalize_degrees(elbow_motor.mechanical_angle_deg) * 10.0f);
+    apply_calibration_offsets(shoulder_offset_tenths, elbow_offset_tenths,
+                              ARM_CALIBRATION_TEMPORARY);
+    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 0.0f, now_ms);
+    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 0.0f, now_ms);
+    return true;
+}
+
+static bool save_temporary_calibration(void)
+{
+    const int16_t shoulder_offset_tenths =
+        (int16_t)lroundf(shoulder_motor.zero_offset_deg * 10.0f);
+    const int16_t elbow_offset_tenths =
+        (int16_t)lroundf(elbow_motor.zero_offset_deg * 10.0f);
+
+    if (calibration_state != ARM_CALIBRATION_TEMPORARY ||
+        !bsp_arm_calibration_storage_save(shoulder_offset_tenths,
+                                          elbow_offset_tenths)) {
+        return false;
+    }
+    calibration_state = ARM_CALIBRATION_SAVED;
+    return true;
+}
+
+static void load_saved_calibration(void)
+{
+    int16_t shoulder_offset_tenths;
+    int16_t elbow_offset_tenths;
+
+    if (bsp_arm_calibration_storage_load(&shoulder_offset_tenths,
+                                         &elbow_offset_tenths)) {
+        apply_calibration_offsets(shoulder_offset_tenths, elbow_offset_tenths,
+                                  ARM_CALIBRATION_SAVED);
+    }
+    else {
+        calibration_state = ARM_CALIBRATION_NONE;
+    }
+}
+
 static bool send_frame(f32c_motor_context_t *motor, const uint8_t *frame, size_t length)
 {
     return length > 0u && bsp_motor_send(motor->bus, frame, length);
+}
+
+static bool send_rmds_frame(rmds_motor_context_t *motor,
+                            const uint8_t *frame, size_t length)
+{
+    return length > 0u && bsp_motor_send(motor->bus, frame, length);
+}
+
+static bool send_ms4005_frame(ms4005_motor_context_t *motor,
+                              const uint8_t *frame)
+{
+    const uint16_t standard_id = ms4005_can_standard_id(motor->motor_id);
+
+    return standard_id != 0u && frame != NULL &&
+           bsp_can_send(standard_id, frame);
 }
 
 static bool send_frame_delayed(f32c_motor_context_t *motor, const uint8_t *frame,
@@ -107,6 +287,8 @@ static bool motor_enable(void *context)
 {
     uint8_t frame[8];
     f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
+
+    motor->next_feedback_type = F32C_FEEDBACK_TOTAL_ANGLE;
     return send_frame_delayed(motor, frame,
                               f32c_build_enable(motor->motor_id, frame, sizeof(frame)),
                               ARM_F32C_SHORT_DELAY_MS);
@@ -116,6 +298,8 @@ static bool motor_disable(void *context)
 {
     uint8_t frame[8];
     f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
+
+    motor->next_feedback_type = F32C_FEEDBACK_MECHANICAL_ANGLE;
     return send_frame(motor, frame,
                       f32c_build_disable(motor->motor_id, frame, sizeof(frame)));
 }
@@ -143,9 +327,17 @@ static bool motor_set_position(void *context, int32_t joint_angle_tenths)
     uint8_t frame[12];
     f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
     const float joint_angle_deg = (float)joint_angle_tenths / 10.0f;
-    const float motor_angle_deg = motor->direction * joint_angle_deg +
-                                  motor->zero_offset_deg;
-    const int32_t motor_angle_tenths = (int32_t)lroundf(motor_angle_deg * 10.0f);
+    const float target_mechanical_deg = normalize_degrees(
+        motor->direction * joint_angle_deg + motor->zero_offset_deg);
+    float target_total_deg;
+    int32_t motor_angle_tenths;
+
+    if (!motor->total_angle_valid || !motor->mechanical_angle_valid) {
+        return false;
+    }
+    target_total_deg = motor->total_angle_deg + motor->direction *
+        shortest_angle_delta(target_mechanical_deg, motor->mechanical_angle_deg);
+    motor_angle_tenths = (int32_t)lroundf(target_total_deg * 10.0f);
     return send_frame_delayed(motor, frame,
                               f32c_build_position(motor->motor_id, motor_angle_tenths,
                                                   frame, sizeof(frame)),
@@ -156,14 +348,18 @@ static bool motor_request_angle(void *context)
 {
     uint8_t frame[8];
     f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
+    const f32c_feedback_type_t requested_type = motor->next_feedback_type;
 
     if (pid_operation_active(motor)) {
         return true;
     }
-    return send_frame(motor, frame,
-                      f32c_build_feedback_request(motor->motor_id,
-                                                  F32C_FEEDBACK_TOTAL_ANGLE,
-                                                  frame, sizeof(frame)));
+    if (!send_frame(motor, frame,
+                    f32c_build_feedback_request(motor->motor_id, requested_type,
+                                                 frame, sizeof(frame)))) {
+        return false;
+    }
+    motor->next_feedback_type = f32c_next_angle_feedback_type(requested_type);
+    return true;
 }
 
 static bool motor_set_zero(void *context)
@@ -196,6 +392,219 @@ static arm_motor_port_t make_motor_port(f32c_motor_context_t *motor)
         motor_request_angle,
         motor_set_zero,
         motor_clear_turns
+    };
+    return port;
+}
+
+static bool rmds_motor_enable(void *context)
+{
+    rmds_motor_context_t *motor = (rmds_motor_context_t *)context;
+
+    motor->feedback_request_count = 0u;
+    return true;
+}
+
+static bool rmds_motor_disable(void *context)
+{
+    uint8_t frame[8];
+    rmds_motor_context_t *motor = (rmds_motor_context_t *)context;
+
+    return send_rmds_frame(motor, frame,
+                           rmds_build_simple(motor->motor_id,
+                                             RMDS_COMMAND_MOTOR_STOP,
+                                             frame, sizeof(frame)));
+}
+
+static bool rmds_motor_set_position_mode(void *context)
+{
+    (void)context;
+    return true;
+}
+
+static bool rmds_motor_set_speed(void *context, int16_t rpm)
+{
+    rmds_motor_context_t *motor = (rmds_motor_context_t *)context;
+    const uint32_t absolute_rpm = rpm < 0 ? (uint32_t)(-(int32_t)rpm) :
+                                             (uint32_t)rpm;
+
+    motor->max_speed_centidegps = absolute_rpm * 600u;
+    return motor->max_speed_centidegps > 0u;
+}
+
+static bool rmds_motor_set_position(void *context, int32_t joint_angle_tenths)
+{
+    uint8_t frame[RMDS_MAX_FRAME_LENGTH];
+    rmds_motor_context_t *motor = (rmds_motor_context_t *)context;
+    const float joint_angle_deg = (float)joint_angle_tenths / 10.0f;
+    const float target_mechanical_deg = normalize_degrees(
+        motor->direction * joint_angle_deg + motor->zero_offset_deg);
+    const float motor_delta_deg = shortest_angle_delta(
+        target_mechanical_deg, motor->mechanical_angle_deg);
+    uint32_t target_centideg;
+    uint8_t direction;
+
+    if (!motor->mechanical_angle_valid ||
+        motor->max_speed_centidegps == 0u) {
+        return false;
+    }
+    target_centideg = (uint32_t)lroundf(target_mechanical_deg * 100.0f) % 36000u;
+    direction = motor_delta_deg >= 0.0f ? ARM_RMDS_POSITIVE_DIRECTION_CODE :
+                                        (uint8_t)(1u - ARM_RMDS_POSITIVE_DIRECTION_CODE);
+    return send_rmds_frame(
+        motor, frame,
+        rmds_build_single_turn_position(
+            motor->motor_id, (uint16_t)target_centideg,
+            motor->max_speed_centidegps, direction, frame, sizeof(frame)));
+}
+
+static bool rmds_motor_request_angle(void *context)
+{
+    uint8_t frame[8];
+    rmds_motor_context_t *motor = (rmds_motor_context_t *)context;
+    rmds_command_t command = RMDS_COMMAND_READ_MULTI_TURN_ANGLE;
+
+    ++motor->feedback_request_count;
+    if (motor->feedback_request_count >= ARM_MOTOR_STATUS_REQUEST_DIVIDER) {
+        motor->feedback_request_count = 0u;
+        command = RMDS_COMMAND_READ_STATUS_1;
+    }
+
+    return send_rmds_frame(motor, frame,
+                           rmds_build_simple(motor->motor_id, command,
+                                             frame, sizeof(frame)));
+}
+
+static bool rmds_motor_set_zero(void *context)
+{
+    (void)context;
+    return true;
+}
+
+static bool rmds_motor_clear_turns(void *context)
+{
+    (void)context;
+    return true;
+}
+
+static arm_motor_port_t make_rmds_motor_port(rmds_motor_context_t *motor)
+{
+    arm_motor_port_t port = {
+        motor,
+        rmds_motor_enable,
+        rmds_motor_disable,
+        rmds_motor_set_position_mode,
+        rmds_motor_set_speed,
+        rmds_motor_set_position,
+        rmds_motor_request_angle,
+        rmds_motor_set_zero,
+        rmds_motor_clear_turns
+    };
+    return port;
+}
+
+static bool ms4005_motor_enable(void *context)
+{
+    uint8_t frame[MS4005_CAN_FRAME_LENGTH];
+    ms4005_motor_context_t *motor = (ms4005_motor_context_t *)context;
+
+    motor->feedback_request_count = 0u;
+    return ms4005_can_build_simple(MS4005_CAN_COMMAND_MOTOR_RUN,
+                                    frame, sizeof(frame)) &&
+           send_ms4005_frame(motor, frame);
+}
+
+static bool ms4005_motor_disable(void *context)
+{
+    uint8_t frame[MS4005_CAN_FRAME_LENGTH];
+    ms4005_motor_context_t *motor = (ms4005_motor_context_t *)context;
+
+    return ms4005_can_build_simple(MS4005_CAN_COMMAND_MOTOR_OFF,
+                                    frame, sizeof(frame)) &&
+           send_ms4005_frame(motor, frame);
+}
+
+static bool ms4005_motor_set_position_mode(void *context)
+{
+    (void)context;
+    return true;
+}
+
+static bool ms4005_motor_set_speed(void *context, int16_t rpm)
+{
+    ms4005_motor_context_t *motor = (ms4005_motor_context_t *)context;
+    const uint32_t absolute_rpm = rpm < 0 ? (uint32_t)(-(int32_t)rpm) :
+                                             (uint32_t)rpm;
+    const uint32_t speed_dps = absolute_rpm * 6u;
+
+    if (speed_dps == 0u || speed_dps > UINT16_MAX) {
+        return false;
+    }
+    motor->max_speed_dps = (uint16_t)speed_dps;
+    return true;
+}
+
+static bool ms4005_motor_set_position(void *context,
+                                      int32_t joint_angle_tenths)
+{
+    uint8_t frame[MS4005_CAN_FRAME_LENGTH];
+    ms4005_motor_context_t *motor = (ms4005_motor_context_t *)context;
+    const float joint_angle_deg = (float)joint_angle_tenths / 10.0f;
+    const float target_mechanical_deg = normalize_degrees(
+        motor->direction * joint_angle_deg + motor->zero_offset_deg);
+    const float target_total_deg = motor->total_angle_deg +
+        shortest_angle_delta(target_mechanical_deg,
+                             motor->mechanical_angle_deg);
+    const int32_t target_centideg =
+        (int32_t)lroundf(target_total_deg * 100.0f);
+
+    return motor->total_angle_valid && motor->mechanical_angle_valid &&
+           motor->max_speed_dps > 0u &&
+           ms4005_can_build_multi_turn_position(
+               motor->max_speed_dps, target_centideg,
+               frame, sizeof(frame)) &&
+           send_ms4005_frame(motor, frame);
+}
+
+static bool ms4005_motor_request_angle(void *context)
+{
+    uint8_t frame[MS4005_CAN_FRAME_LENGTH];
+    ms4005_motor_context_t *motor = (ms4005_motor_context_t *)context;
+    ms4005_can_command_t command =
+        MS4005_CAN_COMMAND_READ_MULTI_TURN_ANGLE;
+
+    ++motor->feedback_request_count;
+    if (motor->feedback_request_count >= ARM_MOTOR_STATUS_REQUEST_DIVIDER) {
+        motor->feedback_request_count = 0u;
+        command = MS4005_CAN_COMMAND_READ_STATUS_1;
+    }
+    return ms4005_can_build_simple(command, frame, sizeof(frame)) &&
+           send_ms4005_frame(motor, frame);
+}
+
+static bool ms4005_motor_set_zero(void *context)
+{
+    (void)context;
+    return true;
+}
+
+static bool ms4005_motor_clear_turns(void *context)
+{
+    (void)context;
+    return true;
+}
+
+static arm_motor_port_t make_ms4005_motor_port(ms4005_motor_context_t *motor)
+{
+    arm_motor_port_t port = {
+        motor,
+        ms4005_motor_enable,
+        ms4005_motor_disable,
+        ms4005_motor_set_position_mode,
+        ms4005_motor_set_speed,
+        ms4005_motor_set_position,
+        ms4005_motor_request_angle,
+        ms4005_motor_set_zero,
+        ms4005_motor_clear_turns
     };
     return port;
 }
@@ -250,6 +659,46 @@ static int32_t to_tenths(float value)
     return (int32_t)lroundf(value * 10.0f);
 }
 
+static void write_motor_status(void)
+{
+    const uint32_t now_ms = bsp_time_now_ms();
+    const bool shoulder_online = shoulder_motor.mechanical_angle_valid &&
+        (uint32_t)(now_ms - shoulder_motor.mechanical_angle_ms) <=
+            ARM_FEEDBACK_TIMEOUT_MS;
+    const bool elbow_online = elbow_motor.mechanical_angle_valid &&
+        (uint32_t)(now_ms - elbow_motor.mechanical_angle_ms) <=
+            ARM_FEEDBACK_TIMEOUT_MS;
+    char shoulder_angle[20];
+    char elbow_angle[20];
+    char response[256];
+
+    format_tenths(to_tenths(shoulder_motor.mechanical_angle_deg),
+                  shoulder_angle, sizeof(shoulder_angle));
+    format_tenths(to_tenths(elbow_motor.mechanical_angle_deg),
+                  elbow_angle, sizeof(elbow_angle));
+    (void)snprintf(response, sizeof(response),
+                   "MOTOR STATUS S_TYPE=RMD-S-5005 S_BUS=RS485 S_ONLINE=%u "
+                   "S_ANGLE=%s S_ERR=%u E_TYPE=MS4005V3 E_BUS=CAN "
+                   "E_ONLINE=%u E_ANGLE=%s E_ERR=%u\r\n",
+                   shoulder_online ? 1u : 0u, shoulder_angle,
+                   (unsigned int)shoulder_motor.error_state,
+                   elbow_online ? 1u : 0u, elbow_angle,
+                   (unsigned int)elbow_motor.error_state);
+    bsp_pc_write(response);
+}
+
+static void write_wrist_status(void)
+{
+    char angle[20];
+    char response[96];
+
+    format_tenths(bsp_wrist_servo_angle_tenths(), angle, sizeof(angle));
+    (void)snprintf(response, sizeof(response),
+                   "WRIST STATUS ANGLE=%s PULSE_US=%u HOLDING=1\r\n",
+                   angle, (unsigned int)bsp_wrist_servo_pulse_us());
+    bsp_pc_write(response);
+}
+
 static void write_status(void)
 {
     arm_point_t point;
@@ -257,18 +706,30 @@ static void write_status(void)
     char y[20];
     char shoulder[20];
     char elbow[20];
-    char response[RESPONSE_MAX];
+    char shoulder_raw[20];
+    char elbow_raw[20];
+    char response[256];
 
     arm_controller_current_point(&controller, &point);
     format_tenths(to_tenths(point.x_mm), x, sizeof(x));
     format_tenths(to_tenths(point.y_mm), y, sizeof(y));
     format_tenths(to_tenths(controller.current_deg[0]), shoulder, sizeof(shoulder));
     format_tenths(to_tenths(controller.current_deg[1]), elbow, sizeof(elbow));
+    format_tenths(to_tenths(shoulder_motor.mechanical_angle_deg), shoulder_raw,
+                  sizeof(shoulder_raw));
+    format_tenths(to_tenths(elbow_motor.mechanical_angle_deg), elbow_raw,
+                  sizeof(elbow_raw));
     (void)snprintf(response, sizeof(response),
-                   "STATUS %s X=%s Y=%s J1=%s J2=%s FAULT=%u\r\n",
-                   state_name(arm_controller_state(&controller)), x, y, shoulder, elbow,
-                   (unsigned int)arm_controller_fault(&controller));
+                    "STATUS %s CALIBRATION=%s X=%s Y=%s J1=%s J2=%s FAULT=%u "
+                    "RAW_J1_VALID=%u RAW_J1=%s RAW_J2_VALID=%u RAW_J2=%s\r\n",
+                    state_name(arm_controller_state(&controller)),
+                    calibration_name(calibration_state), x, y, shoulder, elbow,
+                    (unsigned int)arm_controller_fault(&controller),
+                    shoulder_motor.mechanical_angle_valid ? 1u : 0u, shoulder_raw,
+                    elbow_motor.mechanical_angle_valid ? 1u : 0u, elbow_raw);
     bsp_pc_write(response);
+    write_motor_status();
+    write_wrist_status();
 }
 
 static void report_result(arm_result_t result, const char *success)
@@ -368,7 +829,8 @@ static void write_magnet_status(void)
 
 static f32c_motor_context_t *command_motor(arm_command_joint_t joint)
 {
-    return joint == ARM_COMMAND_JOINT_SHOULDER ? &shoulder_motor : &elbow_motor;
+    (void)joint;
+    return NULL;
 }
 
 static const char *command_joint_name(arm_command_joint_t joint)
@@ -602,9 +1064,6 @@ static void tick_pid_timeouts(uint32_t now_ms)
 static void handle_command(const arm_command_t *command, uint32_t now_ms)
 {
     arm_result_t result;
-    f32c_motor_context_t *motor;
-    f32c_pid_field_t pid_field;
-    uint8_t frame[8];
     char x[20];
     char y[20];
     char shoulder[20];
@@ -613,7 +1072,12 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
 
     switch (command->type) {
     case ARM_COMMAND_ENABLE:
-        report_result(arm_controller_enable(&controller, now_ms), "OK ENABLING\r\n");
+        if (calibration_state == ARM_CALIBRATION_NONE) {
+            bsp_pc_write("ERR CALIBRATION_REQUIRED\r\n");
+        }
+        else {
+            report_result(arm_controller_enable(&controller, now_ms), "OK ENABLING\r\n");
+        }
         break;
     case ARM_COMMAND_DISABLE:
         lift_controller_abort(&lift_controller, now_ms);
@@ -647,81 +1111,48 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
         break;
     case ARM_COMMAND_ZERO_CONFIRM:
         result = arm_controller_zero_confirm(&controller, now_ms);
-        if (result == ARM_RESULT_OK) {
-            bsp_pc_write("OK ZEROED\r\n");
+        if (result == ARM_RESULT_OK && capture_temporary_calibration(now_ms)) {
+            bsp_pc_write("OK CALIBRATION_TEMPORARY\r\n");
+        }
+        else if (result == ARM_RESULT_OK) {
+            bsp_pc_write("ERR CALIBRATION_FEEDBACK_REQUIRED\r\n");
         }
         else {
             bsp_pc_write(result_error(result));
         }
         break;
+    case ARM_COMMAND_ZERO_TEMPORARY:
+        if (arm_controller_state(&controller) != ARM_STATE_DISABLED) {
+            bsp_pc_write("ERR CALIBRATION_REQUIRES_DISABLED\r\n");
+        }
+        else if (!capture_temporary_calibration(now_ms)) {
+            bsp_pc_write("ERR CALIBRATION_FEEDBACK_REQUIRED\r\n");
+        }
+        else {
+            bsp_pc_write("OK CALIBRATION_TEMPORARY\r\n");
+        }
+        write_status();
+        break;
+    case ARM_COMMAND_ZERO_SAVE:
+        if (calibration_state != ARM_CALIBRATION_TEMPORARY) {
+            bsp_pc_write("ERR CALIBRATION_TEMPORARY_REQUIRED\r\n");
+        }
+        else if (!save_temporary_calibration()) {
+            bsp_pc_write("ERR CALIBRATION_SAVE_FAILED\r\n");
+        }
+        else {
+            bsp_pc_write("OK CALIBRATION_SAVED\r\n");
+        }
+        write_status();
+        break;
     case ARM_COMMAND_PID_GET:
-        if (!pid_state_allowed()) {
-            bsp_pc_write("ERR PID_REQUIRES_DISABLED\r\n");
-            break;
-        }
-        motor = command_motor(command->joint);
-        if (!start_pid_read(motor, PID_PENDING_GET, F32C_PID_SPEED_KP,
-                            0u, now_ms)) {
-            bsp_pc_write(pid_operation_active(motor) ?
-                         "ERR PID_BUSY\r\n" : "ERR MOTOR_IO\r\n");
-            break;
-        }
-        (void)snprintf(response, sizeof(response),
-                       "OK PID_READING JOINT=%s\r\n",
-                       command_joint_name(command->joint));
-        bsp_pc_write(response);
+        bsp_pc_write("ERR PID_UNSUPPORTED\r\n");
         break;
     case ARM_COMMAND_PID_SET:
-        if (!pid_state_allowed()) {
-            bsp_pc_write("ERR PID_REQUIRES_DISABLED\r\n");
-            break;
-        }
-        motor = command_motor(command->joint);
-        if (pid_operation_active(motor)) {
-            bsp_pc_write("ERR PID_BUSY\r\n");
-            break;
-        }
-        pid_field = command_pid_field(command->pid_field);
-        if (!begin_pid_set(motor, pid_field, command->pid_value)) {
-            bsp_pc_write("ERR PID_BUSY\r\n");
-            break;
-        }
-        if (!send_pid_write(motor,
-                            &pid_pending[(unsigned int)motor->bus]) ||
-            !request_pid_parameters(motor)) {
-            pid_pending[(unsigned int)motor->bus].type = PID_PENDING_NONE;
-            bsp_pc_write("ERR MOTOR_IO\r\n");
-            break;
-        }
-        pid_pending[(unsigned int)motor->bus].deadline_ms =
-            bsp_time_now_ms() + ARM_PID_RESPONSE_TIMEOUT_MS;
-        (void)snprintf(response, sizeof(response),
-                       "OK PID_VERIFYING JOINT=%s FIELD=%s VALUE=%u\r\n",
-                       command_joint_name(command->joint), pid_field_name(pid_field),
-                       (unsigned int)command->pid_value);
-        bsp_pc_write(response);
+        bsp_pc_write("ERR PID_UNSUPPORTED\r\n");
         break;
     case ARM_COMMAND_PID_SAVE:
-        if (!pid_state_allowed()) {
-            bsp_pc_write("ERR PID_REQUIRES_DISABLED\r\n");
-            break;
-        }
-        motor = command_motor(command->joint);
-        if (pid_operation_active(motor)) {
-            bsp_pc_write("ERR PID_BUSY\r\n");
-            break;
-        }
-        if (!send_frame_delayed(motor, frame,
-                                f32c_build_save_parameters(motor->motor_id,
-                                                           frame, sizeof(frame)),
-                                ARM_F32C_SHORT_DELAY_MS)) {
-            bsp_pc_write("ERR MOTOR_IO\r\n");
-            break;
-        }
-        (void)snprintf(response, sizeof(response),
-                       "OK PID_SAVED JOINT=%s\r\n",
-                       command_joint_name(command->joint));
-        bsp_pc_write(response);
+        bsp_pc_write("ERR PID_UNSUPPORTED\r\n");
         break;
     case ARM_COMMAND_LIFT_UP:
     {
@@ -849,13 +1280,38 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
     case ARM_COMMAND_MAGNET_STATUS:
         write_magnet_status();
         break;
+    case ARM_COMMAND_WRIST_ANGLE:
+    {
+        const int32_t angle_tenths =
+            (int32_t)lroundf(command->wrist_angle_deg * 10.0f);
+        char wrist_angle[20];
+
+        if (!bsp_wrist_servo_set_angle_tenths(angle_tenths)) {
+            bsp_pc_write("ERR WRIST_ANGLE_RANGE\r\n");
+        }
+        else {
+            format_tenths(angle_tenths, wrist_angle, sizeof(wrist_angle));
+            (void)snprintf(response, sizeof(response),
+                           "OK WRIST_ANGLE ANGLE=%s\r\n", wrist_angle);
+            bsp_pc_write(response);
+        }
+        break;
+    }
+    case ARM_COMMAND_WRIST_CENTER:
+        (void)bsp_wrist_servo_set_angle_tenths(
+            WRIST_SERVO_CENTER_ANGLE_TENTHS);
+        bsp_pc_write("OK WRIST_CENTER ANGLE=135.0\r\n");
+        break;
+    case ARM_COMMAND_WRIST_STATUS:
+        write_wrist_status();
+        break;
     case ARM_COMMAND_HELP:
         bsp_pc_write("ENABLE | DISABLE | GOTO X Y | STATUS | STOP | "
-                     "ZERO PREPARE | ZERO CONFIRM | PID GET JOINT | "
-                     "PID SET JOINT LOOP KP|KI VALUE | "
-                     "PID SAVE JOINT CONFIRM | LIFT REFERENCE TOP | LIFT GO TOP|BOTTOM | "
+                     "ZERO TEMPORARY | ZERO SAVE | ZERO PREPARE | ZERO CONFIRM | "
+                     "LIFT REFERENCE TOP | LIFT GO TOP|BOTTOM | "
                      "LIFT UP|DOWN|HOME|STOP|STATUS | "
-                     "LIFT HEIGHT MM | MAGNET ON|OFF|STATUS | HELP\r\n");
+                     "LIFT HEIGHT MM | MAGNET ON|OFF|STATUS | "
+                     "WRIST ANGLE DEG | WRIST CENTER | WRIST STATUS | HELP\r\n");
         break;
     default:
         bsp_pc_write("ERR INVALID_COMMAND\r\n");
@@ -878,11 +1334,12 @@ static void handle_pc_lines(uint32_t now_ms)
     }
 }
 
-static void handle_motor_frames(f32c_motor_context_t *motor,
-                                arm_joint_t joint, uint32_t now_ms)
+static void handle_f32c_motor_frames(f32c_motor_context_t *motor,
+                                     arm_joint_t joint, uint32_t now_ms)
 {
     uint8_t frame[MOTOR_FRAME_MAX];
     size_t length;
+    size_t offset;
     f32c_feedback_t feedback;
     f32c_parameters_t parameters;
 
@@ -891,13 +1348,122 @@ static void handle_motor_frames(f32c_motor_context_t *motor,
             parameters.motor_id == motor->motor_id && pid_operation_active(motor)) {
             handle_pid_parameters(motor, &parameters);
         }
-        else if (f32c_parse_feedback(frame, length, &feedback) &&
-            feedback.motor_id == motor->motor_id &&
-            feedback.type == F32C_FEEDBACK_TOTAL_ANGLE) {
-            const float motor_angle_deg = (float)feedback.value / 10.0f;
-            const float joint_angle_deg = motor->direction *
-                (motor_angle_deg - motor->zero_offset_deg);
-            arm_controller_on_angle(&controller, joint, joint_angle_deg, now_ms);
+        else {
+            offset = 0u;
+            while (offset < length) {
+                if (f32c_parse_feedback_at(frame, length, offset, &feedback)) {
+                    if (feedback.motor_id == motor->motor_id) {
+                        const float motor_angle_deg = (float)feedback.value / 10.0f;
+
+                        if (feedback.type == F32C_FEEDBACK_TOTAL_ANGLE) {
+                            motor->total_angle_deg = motor_angle_deg;
+                            motor->total_angle_valid = true;
+                        }
+                        else if (feedback.type == F32C_FEEDBACK_MECHANICAL_ANGLE) {
+                            motor->mechanical_angle_deg = normalize_degrees(motor_angle_deg);
+                            motor->mechanical_angle_ms = now_ms;
+                            motor->mechanical_angle_valid = true;
+                            if (calibration_state != ARM_CALIBRATION_NONE) {
+                                const float joint_angle_deg = motor->direction * shortest_angle_delta(
+                                    motor->mechanical_angle_deg, motor->zero_offset_deg);
+                                arm_controller_on_angle(&controller, joint, joint_angle_deg, now_ms);
+                            }
+                        }
+                    }
+                    offset += 9u;
+                }
+                else {
+                    ++offset;
+                }
+            }
+        }
+    }
+}
+
+static void handle_rmds_motor_frames(rmds_motor_context_t *motor,
+                                     arm_joint_t joint, uint32_t now_ms)
+{
+    uint8_t frame[MOTOR_FRAME_MAX];
+    size_t length;
+    int64_t total_angle_centideg;
+    uint16_t mechanical_angle_centideg;
+    int8_t temperature_c;
+    uint16_t bus_voltage_decivolts;
+    uint8_t error_state;
+
+    while (bsp_motor_take_frame(motor->bus, frame, sizeof(frame), &length)) {
+        if (rmds_parse_multi_turn_angle(frame, length, motor->motor_id,
+                                        &total_angle_centideg)) {
+            motor->total_angle_deg = (float)total_angle_centideg / 100.0f;
+            motor->mechanical_angle_deg = normalize_degrees(motor->total_angle_deg);
+            motor->mechanical_angle_ms = now_ms;
+            motor->total_angle_valid = true;
+            motor->mechanical_angle_valid = true;
+            if (calibration_state != ARM_CALIBRATION_NONE) {
+                const float joint_angle_deg = motor->direction * shortest_angle_delta(
+                    motor->mechanical_angle_deg, motor->zero_offset_deg);
+                arm_controller_on_angle(&controller, joint, joint_angle_deg, now_ms);
+            }
+        }
+        else if (rmds_parse_single_turn_angle(frame, length, motor->motor_id,
+                                               &mechanical_angle_centideg)) {
+            motor->mechanical_angle_deg =
+                normalize_degrees((float)mechanical_angle_centideg / 100.0f);
+            motor->mechanical_angle_ms = now_ms;
+            motor->mechanical_angle_valid = true;
+            if (calibration_state != ARM_CALIBRATION_NONE) {
+                const float joint_angle_deg = motor->direction * shortest_angle_delta(
+                    motor->mechanical_angle_deg, motor->zero_offset_deg);
+                arm_controller_on_angle(&controller, joint, joint_angle_deg, now_ms);
+            }
+        }
+        else if (rmds_parse_status_1(frame, length, motor->motor_id,
+                                     &temperature_c,
+                                     &bus_voltage_decivolts, &error_state)) {
+            motor->temperature_c = temperature_c;
+            motor->bus_voltage_decivolts = bus_voltage_decivolts;
+            motor->error_state = error_state;
+        }
+    }
+}
+
+static void handle_ms4005_motor_frames(ms4005_motor_context_t *motor,
+                                       arm_joint_t joint, uint32_t now_ms)
+{
+    bsp_can_frame_t frame;
+    int64_t total_angle_centideg;
+    int8_t temperature_c;
+    int16_t bus_voltage_centivolts;
+    int16_t bus_current_centiamps;
+    uint8_t motor_state;
+    uint8_t error_state;
+
+    while (bsp_can_take_frame(&frame)) {
+        if (frame.standard_id != ms4005_can_standard_id(motor->motor_id)) {
+            continue;
+        }
+        if (ms4005_can_parse_multi_turn_angle(
+                frame.data, sizeof(frame.data), &total_angle_centideg)) {
+            motor->total_angle_deg = (float)total_angle_centideg / 100.0f;
+            motor->mechanical_angle_deg = normalize_degrees(motor->total_angle_deg);
+            motor->mechanical_angle_ms = now_ms;
+            motor->total_angle_valid = true;
+            motor->mechanical_angle_valid = true;
+            if (calibration_state != ARM_CALIBRATION_NONE) {
+                const float joint_angle_deg = motor->direction * shortest_angle_delta(
+                    motor->mechanical_angle_deg, motor->zero_offset_deg);
+                arm_controller_on_angle(&controller, joint, joint_angle_deg, now_ms);
+            }
+        }
+        else if (ms4005_can_parse_status_1(
+                     frame.data, sizeof(frame.data), &temperature_c,
+                     &bus_voltage_centivolts, &bus_current_centiamps,
+                     &motor_state, &error_state)) {
+            motor->temperature_c = temperature_c;
+            motor->bus_voltage_centivolts = bus_voltage_centivolts;
+            motor->bus_current_centiamps = bus_current_centiamps;
+            motor->motor_state = motor_state;
+            motor->error_state = error_state;
         }
     }
 }
@@ -926,6 +1492,9 @@ static void report_state_transition(arm_state_t before, arm_state_t after)
 
 int main(void)
 {
+#ifdef ARM_DUAL_MOTOR_SMOKE_TEST
+    return dual_motor_smoke_test_main();
+#else
     uint32_t now_ms;
     arm_state_t before;
     bool lift_was_active;
@@ -933,10 +1502,13 @@ int main(void)
     NVIC_PriorityGroupConfig(NVIC_PriorityGroup_2);
     bsp_time_init();
     bsp_serial_init();
+    bsp_can_init();
     bsp_lift_stepper_init();
     bsp_magnet_init();
-    arm_controller_init(&controller, make_motor_port(&shoulder_motor),
-                        make_motor_port(&elbow_motor), bsp_time_now_ms());
+    bsp_wrist_servo_init();
+    load_saved_calibration();
+    arm_controller_init(&controller, make_rmds_motor_port(&shoulder_motor),
+                        make_ms4005_motor_port(&elbow_motor), bsp_time_now_ms());
     lift_controller_init(&lift_controller, bsp_time_now_ms(),
                          LIFT_STEPPER_LIMITS_ENABLED != 0u);
     bsp_pc_write("ARM READY DISABLED\r\n");
@@ -944,13 +1516,10 @@ int main(void)
     for (;;) {
         now_ms = bsp_time_now_ms();
         handle_pc_lines(now_ms);
-        handle_motor_frames(&shoulder_motor, ARM_JOINT_SHOULDER, now_ms);
-        handle_motor_frames(&elbow_motor, ARM_JOINT_ELBOW, now_ms);
-        tick_pid_timeouts(now_ms);
+        handle_rmds_motor_frames(&shoulder_motor, ARM_JOINT_SHOULDER, now_ms);
+        handle_ms4005_motor_frames(&elbow_motor, ARM_JOINT_ELBOW, now_ms);
         before = arm_controller_state(&controller);
-        if (!any_pid_operation_active()) {
-            arm_controller_tick(&controller, now_ms);
-        }
+        arm_controller_tick(&controller, now_ms);
         lift_was_active = lift_controller.output_enabled;
         lift_controller_tick(&lift_controller, now_ms,
                              bsp_lift_stepper_lower_limit_active(),
@@ -963,4 +1532,5 @@ int main(void)
         }
         report_state_transition(before, arm_controller_state(&controller));
     }
+#endif
 }

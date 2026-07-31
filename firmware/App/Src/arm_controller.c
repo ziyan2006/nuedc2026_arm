@@ -56,7 +56,7 @@ static bool apply_position_correction(arm_controller_t *controller,
 {
     unsigned int index;
     const bool correction_active =
-        controller->state == ARM_STATE_MOVING ||
+        (controller->state == ARM_STATE_MOVING && controller->settling) ||
         (controller->state == ARM_STATE_READY &&
          controller->motion_completion != ARM_MOTION_COMPLETION_NONE);
 
@@ -74,17 +74,23 @@ static bool apply_position_correction(arm_controller_t *controller,
         int32_t command_tenths;
 
         if (fabsf(error_deg) <= ARM_POSITION_TOLERANCE_DEG) {
-            continue;
+            if (fabsf(controller->position_correction_deg[index]) <= 0.0001f) {
+                continue;
+            }
+            controller->position_correction_deg[index] = 0.0f;
+            command_deg = controller->target_deg[index];
         }
-        trim_deg = controller->position_correction_deg[index] +
-            clamp_float(error_deg * ARM_POSITION_CORRECTION_GAIN,
-                        -ARM_POSITION_CORRECTION_STEP_DEG,
-                        ARM_POSITION_CORRECTION_STEP_DEG);
-        controller->position_correction_deg[index] = clamp_float(
-            trim_deg, -ARM_POSITION_CORRECTION_MAX_DEG,
-            ARM_POSITION_CORRECTION_MAX_DEG);
-        command_deg = controller->target_deg[index] +
-            controller->position_correction_deg[index];
+        else {
+            trim_deg = controller->position_correction_deg[index] +
+                clamp_float(error_deg * ARM_POSITION_CORRECTION_GAIN,
+                            -ARM_POSITION_CORRECTION_STEP_DEG,
+                            ARM_POSITION_CORRECTION_STEP_DEG);
+            controller->position_correction_deg[index] = clamp_float(
+                trim_deg, -ARM_POSITION_CORRECTION_MAX_DEG,
+                ARM_POSITION_CORRECTION_MAX_DEG);
+            command_deg = controller->target_deg[index] +
+                controller->position_correction_deg[index];
+        }
         if (index == (unsigned int)ARM_JOINT_SHOULDER) {
             command_deg = clamp_float(command_deg,
                                        ARM_SHOULDER_MIN_DEG,
@@ -268,23 +274,12 @@ arm_result_t arm_controller_zero_prepare(arm_controller_t *controller, uint32_t 
 
 arm_result_t arm_controller_zero_confirm(arm_controller_t *controller, uint32_t now_ms)
 {
-    unsigned int index;
-
     if (controller == NULL || controller->state != ARM_STATE_ZERO_PENDING) {
         return ARM_RESULT_INVALID_STATE;
     }
     if (deadline_reached(now_ms, controller->zero_deadline_ms)) {
         controller->state = ARM_STATE_DISABLED;
         return ARM_RESULT_INVALID_STATE;
-    }
-    for (index = 0u; index < 2u; ++index) {
-        const arm_motor_port_t *motor = &controller->motors[index];
-        if (motor->set_zero == NULL || motor->clear_turns == NULL ||
-            !motor->set_zero(motor->context) ||
-            !motor->clear_turns(motor->context)) {
-            return enter_fault(controller, ARM_RESULT_MOTOR_IO);
-        }
-        controller->feedback_valid[index] = false;
     }
     controller->state = ARM_STATE_DISABLED;
     controller->next_feedback_request_ms = now_ms;

@@ -11,6 +11,16 @@ export function getPollInterval(state, hidden) {
     : ARM_CONFIG.polling.idleMs;
 }
 
+export function shouldDisplaySerialEvent(event) {
+  return ![
+    'status',
+    'motor-status',
+    'lift-status',
+    'magnet-status',
+    'wrist-status',
+  ].includes(event?.kind);
+}
+
 export function connectionDisplay(state, now = Date.now()) {
   if (!state.connected) {
     return { label: '未连接', stale: false };

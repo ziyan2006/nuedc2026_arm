@@ -44,6 +44,33 @@ $targets = @(
         )
     }
     @{
+        Name = 'rmds_protocol'
+        Sources = @(
+            'tests\host\test_rmds_protocol.c'
+            'firmware\App\Src\rmds_protocol.c'
+        )
+    }
+    @{
+        Name = 'ms4005_can_protocol'
+        Sources = @(
+            'tests\host\test_ms4005_can_protocol.c'
+            'firmware\App\Src\ms4005_can_protocol.c'
+        )
+    }
+    @{
+        Name = 'arm_calibration_persistence'
+        Sources = @(
+            'tests\host\test_arm_calibration_persistence.c'
+            'firmware\App\Src\arm_calibration_persistence.c'
+        )
+    }
+    @{
+        Name = 'wrist_servo'
+        Sources = @(
+            'tests\host\test_wrist_servo.c'
+        )
+    }
+    @{
         Name = 'arm_controller'
         Sources = @(
             'tests\host\test_arm_controller.c'

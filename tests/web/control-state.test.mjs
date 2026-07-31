@@ -20,7 +20,6 @@ test('unconnected UI only allows connect', () => {
     confirmTarget: false,
     zeroPrepare: false,
     zeroConfirm: false,
-    pidTune: false,
     manualCommand: false,
   });
 });
@@ -32,6 +31,19 @@ test('magnet status is retained independently of arm enable state', () => {
   );
 
   assert.equal(state.magnet.active, true);
+});
+
+test('wrist status is retained independently', () => {
+  const state = reduceFirmwareEvent(
+    createControlState(),
+    { kind: 'wrist-status', angle: 135, pulseUs: 1500, holding: true },
+  );
+
+  assert.deepEqual(state.wrist, {
+    angle: 135,
+    pulseUs: 1500,
+    holding: true,
+  });
 });
 
 test('stepper lift telemetry preserves reference, target, and limit state', () => {
@@ -83,11 +95,12 @@ test('fresh READY status permits a valid target but not zero preparation', () =>
   assert.equal(permissions.zeroConfirm, false);
 });
 
-test('fresh DISABLED status permits zero preparation and PID tuning', () => {
+test('fresh DISABLED status permits zero preparation', () => {
   const state = {
     ...createControlState(),
     connected: true,
     controllerState: 'DISABLED',
+    calibration: 'SAVED',
     fault: 0,
     lastStatusAt: 1000,
   };
@@ -96,47 +109,53 @@ test('fresh DISABLED status permits zero preparation and PID tuning', () => {
   assert.equal(permissions.enable, true);
   assert.equal(permissions.zeroPrepare, true);
   assert.equal(permissions.zeroConfirm, false);
-  assert.equal(permissions.pidTune, true);
   assert.equal(permissions.selectTarget, false);
 });
 
-test('fresh READY status blocks PID tuning', () => {
-  const state = {
-    ...createControlState(),
-    connected: true,
-    controllerState: 'READY',
+test('status telemetry retains firmware calibration state', () => {
+  const state = reduceFirmwareEvent(createControlState(), {
+    kind: 'status',
+    state: 'DISABLED',
+    calibration: 'TEMPORARY',
     fault: 0,
-    lastStatusAt: 1000,
-  };
+  });
 
-  assert.equal(derivePermissions(state, 1200).pidTune, false);
+  assert.equal(state.calibration, 'TEMPORARY');
 });
 
-test('PID feedback is retained independently for shoulder and elbow', () => {
-  let state = reduceFirmwareEvent(createControlState(), {
-    kind: 'pid',
-    joint: 'SHOULDER',
-    speedKp: 10,
-    speedKi: 9,
-    positionKp: 50,
-    positionKi: 5,
-  });
-  state = reduceFirmwareEvent(state, {
-    kind: 'pid',
-    joint: 'ELBOW',
-    speedKp: 11,
-    speedKi: 8,
-    positionKp: 45,
-    positionKi: 4,
+test('motor feedback is retained independently for shoulder and elbow', () => {
+  const state = reduceFirmwareEvent(createControlState(), {
+    kind: 'motor-status',
+    shoulder: {
+      type: 'RMD-S-5005',
+      bus: 'RS485',
+      online: true,
+      angle: 12.3,
+      error: 0,
+    },
+    elbow: {
+      type: 'MS4005V3',
+      bus: 'CAN',
+      online: false,
+      angle: -4.5,
+      error: 7,
+    },
   });
 
-  assert.deepEqual(state.pid.SHOULDER, {
-    speedKp: 10,
-    speedKi: 9,
-    positionKp: 50,
-    positionKi: 5,
+  assert.deepEqual(state.motors.shoulder, {
+    type: 'RMD-S-5005',
+    bus: 'RS485',
+    online: true,
+    angle: 12.3,
+    error: 0,
   });
-  assert.equal(state.pid.ELBOW.speedKi, 8);
+  assert.deepEqual(state.motors.elbow, {
+    type: 'MS4005V3',
+    bus: 'CAN',
+    online: false,
+    angle: -4.5,
+    error: 7,
+  });
 });
 
 test('READY without joint telemetry cannot select or confirm a target', () => {
@@ -155,36 +174,35 @@ test('READY without joint telemetry cannot select or confirm a target', () => {
   assert.equal(permissions.zeroPrepare, false);
 });
 
-test('zero confirmation expires at the configured deadline', () => {
+test('temporary calibration permits saving and enabling', () => {
   const state = {
     ...createControlState(),
     connected: true,
-    controllerState: 'ZERO_PENDING',
+    controllerState: 'DISABLED',
+    calibration: 'TEMPORARY',
     fault: 0,
     lastStatusAt: 1000,
-    zeroConfirmUntil: 2200,
   };
-  assert.equal(derivePermissions(state, 2100).zeroConfirm, true);
-  assert.equal(derivePermissions(state, 2201).zeroConfirm, false);
+  const permissions = derivePermissions(state, 1200);
+  assert.equal(permissions.enable, true);
+  assert.equal(permissions.zeroPrepare, true);
+  assert.equal(permissions.zeroConfirm, true);
 });
 
-test('ZERO_PENDING keeps zero confirmation available during the deadline', () => {
+test('unconfigured calibration blocks enabling but permits temporary calibration', () => {
   const state = {
     ...createControlState(),
     connected: true,
-    controllerState: 'ZERO_PENDING',
+    controllerState: 'DISABLED',
+    calibration: 'NONE',
     fault: 0,
     lastStatusAt: 1000,
-    pendingTarget: { x: 200, y: 80 },
-    targetValid: true,
-    zeroConfirmUntil: 2200,
   };
 
-  const permissions = derivePermissions(state, 2100);
-  assert.equal(permissions.zeroConfirm, true);
-  assert.equal(permissions.zeroPrepare, false);
-  assert.equal(permissions.selectTarget, false);
-  assert.equal(permissions.confirmTarget, false);
+  const permissions = derivePermissions(state, 1200);
+  assert.equal(permissions.enable, false);
+  assert.equal(permissions.zeroPrepare, true);
+  assert.equal(permissions.zeroConfirm, false);
 });
 
 test('moving fault and stale states preserve safety commands only', () => {

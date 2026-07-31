@@ -74,17 +74,26 @@ button:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
 .magnet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
 .magnet-actions button { margin: 0; }
 .magnet-status { display: block; min-height: 34px; margin-top: 7px; padding: 8px; border-radius: 7px; background: #eef3f8; color: #425166; font-size: 11px; font-weight: 700; line-height: 1.45; }
-.pid-joint-label { display: grid; gap: 5px; color: #536176; font-size: 12px; font-weight: 800; }
-.pid-joint-label select,
-.pid-field-grid input { width: 100%; min-width: 0; padding: 8px; border: 1px solid #b8c2cf; border-radius: 7px; background: white; color: #172033; }
-.pid-field-grid { display: grid; grid-template-columns: 64px minmax(62px, 1fr) 82px; align-items: center; gap: 7px; margin: 8px 0; }
-.pid-field-grid label { color: #536176; font-size: 12px; font-weight: 800; }
-.pid-field-grid input { padding-inline: 4px; appearance: textfield; text-align: center; font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.pid-field-grid input::-webkit-inner-spin-button,
-.pid-field-grid input::-webkit-outer-spin-button { margin: 0; appearance: none; }
-.pid-field-grid .compact { width: 82px; padding: 7px 5px; }
-.pid-status { display: block; min-height: 34px; margin-top: 6px; padding: 8px; border-radius: 7px; background: #eef3f8; color: #425166; font-size: 11px; font-weight: 700; line-height: 1.45; }
-.pid-status.error { background: #fff0f0; color: #a52d2d; }
+.wrist-angle-control { display: grid; gap: 5px; color: #536176; font-size: 12px; font-weight: 800; }
+.wrist-angle-entry { display: grid; grid-template-columns: 1fr auto; gap: 7px; }
+.wrist-angle-entry input { min-width: 0; padding: 8px; border: 1px solid #b8c2cf; border-radius: 7px; background: white; color: #172033; }
+.wrist-preset-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.wrist-preset-actions button { margin: 0; }
+.wrist-metrics { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 7px; margin-top: 8px; }
+.wrist-metrics output, .wrist-metrics span { display: grid; gap: 2px; min-width: 0; padding: 7px; border-radius: 7px; background: #eef3f8; color: #68778b; font-size: 10px; font-weight: 700; }
+.wrist-metrics strong { color: #26364a; font-size: 13px; font-variant-numeric: tabular-nums; }
+.motor-card-grid { display: grid; gap: 8px; }
+.motor-card { padding: 10px; border: 1px solid #c8d3df; border-radius: 9px; background: #f8fafc; }
+.motor-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.motor-card-heading div { display: grid; gap: 2px; }
+.motor-card-heading strong { color: #172033; font-size: 14px; }
+.motor-card-heading div span { color: #68778b; font-size: 11px; font-weight: 700; }
+.motor-online { padding: 3px 7px; border-radius: 999px; background: #edf1f5; color: #68778b; font-size: 10px; font-weight: 900; }
+.motor-online.connected { background: #dff3e8; color: #176744; }
+.motor-online.error { background: #ffe7e7; color: #a52d2d; }
+.motor-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 8px; }
+.motor-metrics span { display: grid; gap: 2px; color: #68778b; font-size: 10px; font-weight: 700; }
+.motor-metrics strong { color: #26364a; font-size: 15px; font-variant-numeric: tabular-nums; }
 
 .workspace-panel { display: flex; flex-direction: column; min-width: 0; }
 .workspace-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-bottom: 9px; }
@@ -128,6 +137,5 @@ button:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
 
 @media (max-width: 1180px) {
   .console-grid { grid-template-columns: 236px minmax(470px, 1fr) 270px; }
-  .pid-field-grid { grid-template-columns: 60px minmax(54px, 1fr) 78px; gap: 5px; }
-  .pid-field-grid .compact { width: 78px; }
+  .motor-metrics { grid-template-columns: 1fr; }
 }

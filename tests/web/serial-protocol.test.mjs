@@ -58,7 +58,7 @@ test('moving reached error and unknown stay distinct', () => {
   );
 });
 
-test('PID parameter lines expose both loop gains and joint', () => {
+test('legacy PID parameter lines remain parseable for protocol compatibility', () => {
   assert.deepEqual(
     parseFirmwareLine(
       'PID JOINT=SHOULDER SPEED_KP=10 SPEED_KI=9 POSITION_KP=50 POSITION_KI=5',
@@ -85,6 +85,45 @@ test('magnet status exposes whether the coil driver is active', () => {
   );
 });
 
+test('status parser exposes calibration state when firmware provides it', () => {
+  assert.deepEqual(
+    parseFirmwareLine('STATUS DISABLED CALIBRATION=SAVED J1=12.0 J2=-3.0 FAULT=0'),
+    {
+      kind: 'status',
+      state: 'DISABLED',
+      calibration: 'SAVED',
+      j1: 12,
+      j2: -3,
+      fault: 0,
+    },
+  );
+});
+
+test('motor status exposes both joint buses, angles, and errors', () => {
+  assert.deepEqual(
+    parseFirmwareLine(
+      'MOTOR STATUS S_TYPE=RMD-S-5005 S_BUS=RS485 S_ONLINE=1 S_ANGLE=12.3 S_ERR=0 E_TYPE=MS4005V3 E_BUS=CAN E_ONLINE=0 E_ANGLE=-4.5 E_ERR=7',
+    ),
+    {
+      kind: 'motor-status',
+      shoulder: {
+        type: 'RMD-S-5005',
+        bus: 'RS485',
+        online: true,
+        angle: 12.3,
+        error: 0,
+      },
+      elbow: {
+        type: 'MS4005V3',
+        bus: 'CAN',
+        online: false,
+        angle: -4.5,
+        error: 7,
+      },
+    },
+  );
+});
+
 test('stepper lift status exposes bench-mode protection, homing, limits, and estimated pulses', () => {
   assert.deepEqual(
     parseFirmwareLine(
@@ -103,6 +142,18 @@ test('stepper lift status exposes bench-mode protection, homing, limits, and est
       lowerLimitActive: false,
       upperLimitActive: false,
       heightMm: null,
+    },
+  );
+});
+
+test('wrist status exposes command angle and pulse width', () => {
+  assert.deepEqual(
+    parseFirmwareLine('WRIST STATUS ANGLE=135.0 PULSE_US=1500 HOLDING=1'),
+    {
+      kind: 'wrist-status',
+      angle: 135,
+      pulseUs: 1500,
+      holding: true,
     },
   );
 });

@@ -2,12 +2,20 @@
 param(
     [string]$CubeIdeRoot = 'C:\ST\STM32CubeIDE_1.17.0\STM32CubeIDE',
     [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    [ValidateSet('ArmController', 'DualMotorSmokeTest')]
+    [string]$FirmwareVariant = 'ArmController'
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$buildDir = Join-Path $repoRoot ('build\cubeide\' + $Configuration)
+$variantDirectory = if ($FirmwareVariant -eq 'ArmController') {
+    Join-Path 'build\cubeide' $Configuration
+}
+else {
+    Join-Path (Join-Path 'build\cubeide' $Configuration) $FirmwareVariant
+}
+$buildDir = Join-Path $repoRoot $variantDirectory
 $toolPluginRoot = Join-Path $CubeIdeRoot 'plugins'
 
 function Find-CubeTool {
@@ -41,6 +49,7 @@ $sources = @(
     Get-ChildItem -LiteralPath (Join-Path $repoRoot 'firmware\Core\Src') -File -Filter '*.c'
     Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\misc.c')
     Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_dma.c')
+    Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_can.c')
     Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_flash.c')
     Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_gpio.c')
     Get-Item -LiteralPath (Join-Path $repoRoot 'firmware\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_rcc.c')
@@ -56,12 +65,18 @@ $commonArguments = @(
     '-ffunction-sections', '-fdata-sections', '-fno-common',
     '-Wall', '-Wextra', $optimization, '-g3'
 )
+$variantArguments = if ($FirmwareVariant -eq 'DualMotorSmokeTest') {
+    @('-DARM_DUAL_MOTOR_SMOKE_TEST')
+}
+else {
+    @()
+}
 $objects = @()
 
 foreach ($source in $sources) {
     $relative = $source.FullName.Substring($repoRoot.Length + 1) -replace '[:\\/]', '_'
     $object = Join-Path $buildDir ($relative + '.o')
-    $arguments = @($commonArguments)
+    $arguments = @($commonArguments) + $variantArguments
     if ($source.Extension -eq '.c') {
         $arguments += @('-std=c11') + $includeArguments
     }
@@ -73,10 +88,10 @@ foreach ($source in $sources) {
     $objects += $object
 }
 
-$elf = Join-Path $buildDir 'ArmController.elf'
-$map = Join-Path $buildDir 'ArmController.map'
-$hex = Join-Path $buildDir 'ArmController.hex'
-$bin = Join-Path $buildDir 'ArmController.bin'
+$elf = Join-Path $buildDir ($FirmwareVariant + '.elf')
+$map = Join-Path $buildDir ($FirmwareVariant + '.map')
+$hex = Join-Path $buildDir ($FirmwareVariant + '.hex')
+$bin = Join-Path $buildDir ($FirmwareVariant + '.bin')
 $linkerScript = Join-Path $repoRoot 'firmware\STM32CubeIDE\STM32F103C8TX_FLASH.ld'
 $linkArguments = @(
     '-mcpu=cortex-m3', '-mthumb', '-mfloat-abi=soft',

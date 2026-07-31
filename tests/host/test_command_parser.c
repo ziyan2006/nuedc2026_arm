@@ -19,6 +19,10 @@ int main(void)
     ASSERT_EQ_INT(ARM_COMMAND_ZERO_PREPARE, command.type);
     ASSERT_TRUE(command_parse("zero   confirm", &command));
     ASSERT_EQ_INT(ARM_COMMAND_ZERO_CONFIRM, command.type);
+    ASSERT_TRUE(command_parse("ZERO TEMPORARY", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_ZERO_TEMPORARY, command.type);
+    ASSERT_TRUE(command_parse("zero save", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_ZERO_SAVE, command.type);
     ASSERT_TRUE(command_parse("enable", &command));
     ASSERT_EQ_INT(ARM_COMMAND_ENABLE, command.type);
     ASSERT_TRUE(command_parse("DISABLE", &command));
@@ -71,6 +75,13 @@ int main(void)
     ASSERT_EQ_INT(ARM_COMMAND_MAGNET_OFF, command.type);
     ASSERT_TRUE(command_parse("MAGNET STATUS", &command));
     ASSERT_EQ_INT(ARM_COMMAND_MAGNET_STATUS, command.type);
+    ASSERT_TRUE(command_parse("WRIST ANGLE 135.5", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_WRIST_ANGLE, command.type);
+    ASSERT_NEAR(135.5f, command.wrist_angle_deg, 0.001f);
+    ASSERT_TRUE(command_parse("wrist center", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_WRIST_CENTER, command.type);
+    ASSERT_TRUE(command_parse("WRIST STATUS", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_WRIST_STATUS, command.type);
 
     ASSERT_TRUE(!command_parse("GOTO 10", &command));
     ASSERT_TRUE(!command_parse("GOTO nan 20", &command));
@@ -87,6 +98,10 @@ int main(void)
     ASSERT_TRUE(!command_parse("LIFT SIDEWAYS", &command));
     ASSERT_TRUE(!command_parse("MAGNET", &command));
     ASSERT_TRUE(!command_parse("MAGNET TOGGLE", &command));
+    ASSERT_TRUE(!command_parse("WRIST ANGLE -1", &command));
+    ASSERT_TRUE(!command_parse("WRIST ANGLE 270.1", &command));
+    ASSERT_TRUE(!command_parse("WRIST ANGLE nan", &command));
+    ASSERT_TRUE(!command_parse("WRIST CENTER EXTRA", &command));
     ASSERT_TRUE(!command_parse("", &command));
     ASSERT_TRUE(!command_parse(NULL, &command));
     ASSERT_TRUE(!command_parse("STATUS", NULL));

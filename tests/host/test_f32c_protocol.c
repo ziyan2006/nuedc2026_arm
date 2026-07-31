@@ -26,6 +26,10 @@ int main(void)
     const uint8_t speed_ki_max_expected[] = {0x7A, 0x02, 0x10, 0x01, 0x00, 0x69, 0x7B};
     const uint8_t save_expected[] = {0x7A, 0x02, 0x08, 0x70, 0x7B};
     uint8_t response[] = {0x7A, 0x02, 0x01, 0x00, 0x00, 0x04, 0xD2, 0xAF, 0x7B};
+    const uint8_t combined_feedback[] = {
+        0x7A, 0x02, 0x01, 0x00, 0x00, 0x04, 0xD2, 0xAF, 0x7B,
+        0x7A, 0x02, 0x02, 0x00, 0x00, 0x01, 0xC2, 0xB9, 0x7B
+    };
     uint8_t parameters_response[20] = {
         0x7A, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 10, 9, 50, 5, 0x00, 0x7B
@@ -63,6 +67,22 @@ int main(void)
     ASSERT_EQ_INT(2, feedback.motor_id);
     ASSERT_EQ_INT(F32C_FEEDBACK_TOTAL_ANGLE, feedback.type);
     ASSERT_EQ_INT(1234, feedback.value);
+    ASSERT_TRUE(f32c_parse_feedback_at(combined_feedback, sizeof(combined_feedback),
+                                       0u, &feedback));
+    ASSERT_EQ_INT(F32C_FEEDBACK_TOTAL_ANGLE, feedback.type);
+    ASSERT_EQ_INT(1234, feedback.value);
+    ASSERT_TRUE(f32c_parse_feedback_at(combined_feedback, sizeof(combined_feedback),
+                                       9u, &feedback));
+    ASSERT_EQ_INT(F32C_FEEDBACK_MECHANICAL_ANGLE, feedback.type);
+    ASSERT_EQ_INT(450, feedback.value);
+    ASSERT_TRUE(!f32c_parse_feedback_at(combined_feedback, sizeof(combined_feedback),
+                                        10u, &feedback));
+    ASSERT_EQ_INT(F32C_FEEDBACK_MECHANICAL_ANGLE,
+                  f32c_next_angle_feedback_type(F32C_FEEDBACK_TOTAL_ANGLE));
+    ASSERT_EQ_INT(F32C_FEEDBACK_TOTAL_ANGLE,
+                  f32c_next_angle_feedback_type(F32C_FEEDBACK_MECHANICAL_ANGLE));
+    ASSERT_EQ_INT(F32C_FEEDBACK_TOTAL_ANGLE,
+                  f32c_next_angle_feedback_type(F32C_FEEDBACK_SPEED));
 
     parameters_response[18] = f32c_bcc(parameters_response, 18u);
     ASSERT_TRUE(f32c_parse_parameters(parameters_response,

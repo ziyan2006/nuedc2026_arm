@@ -71,9 +71,13 @@ export function parseFirmwareLine(line) {
   const tokens = normalized.split(/\s+/);
 
   if (tokens[0] === 'STATUS' && tokens.length >= 2) {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
     return {
       kind: 'status',
       state: tokens[1],
+      ...(values.CALIBRATION ? { calibration: values.CALIBRATION } : {}),
       ...parseFields(tokens.slice(2)),
     };
   }
@@ -107,6 +111,57 @@ export function parseFirmwareLine(line) {
       tokens.slice(2).map((token) => token.split('=', 2)),
     );
     return { kind: 'magnet-status', active: values.ACTIVE === '1' };
+  }
+
+  if (tokens[0] === 'WRIST' && tokens[1] === 'STATUS') {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
+    const angle = Number(values.ANGLE);
+    const pulseUs = Number(values.PULSE_US);
+    if (Number.isFinite(angle) && Number.isFinite(pulseUs)) {
+      return {
+        kind: 'wrist-status',
+        angle,
+        pulseUs,
+        holding: values.HOLDING === '1',
+      };
+    }
+  }
+
+  if (tokens[0] === 'MOTOR' && tokens[1] === 'STATUS') {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
+    const shoulderAngle = Number(values.S_ANGLE);
+    const shoulderError = Number(values.S_ERR);
+    const elbowAngle = Number(values.E_ANGLE);
+    const elbowError = Number(values.E_ERR);
+    if (
+      values.S_TYPE
+      && values.S_BUS
+      && values.E_TYPE
+      && values.E_BUS
+      && [shoulderAngle, shoulderError, elbowAngle, elbowError].every(Number.isFinite)
+    ) {
+      return {
+        kind: 'motor-status',
+        shoulder: {
+          type: values.S_TYPE,
+          bus: values.S_BUS,
+          online: values.S_ONLINE === '1',
+          angle: shoulderAngle,
+          error: shoulderError,
+        },
+        elbow: {
+          type: values.E_TYPE,
+          bus: values.E_BUS,
+          online: values.E_ONLINE === '1',
+          angle: elbowAngle,
+          error: elbowError,
+        },
+      };
+    }
   }
 
   if (tokens[0] === 'OK' && tokens[1] === 'MOVING') {

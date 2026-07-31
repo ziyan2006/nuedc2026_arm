@@ -203,10 +203,10 @@ int main(void)
     ASSERT_EQ_INT(ARM_STATE_ZERO_PENDING, arm_controller_state(&controller));
     ASSERT_EQ_INT(ARM_RESULT_OK, arm_controller_zero_confirm(&controller, 13010u));
     ASSERT_EQ_INT(ARM_STATE_DISABLED, arm_controller_state(&controller));
-    ASSERT_EQ_INT(1, shoulder.zero_count);
-    ASSERT_EQ_INT(1, elbow.zero_count);
-    ASSERT_EQ_INT(1, shoulder.clear_turns_count);
-    ASSERT_EQ_INT(1, elbow.clear_turns_count);
+    ASSERT_EQ_INT(0, shoulder.zero_count);
+    ASSERT_EQ_INT(0, elbow.zero_count);
+    ASSERT_EQ_INT(0, shoulder.clear_turns_count);
+    ASSERT_EQ_INT(0, elbow.clear_turns_count);
     ASSERT_EQ_INT(0, shoulder.enable_count);
     ASSERT_EQ_INT(0, elbow.enable_count);
     ASSERT_EQ_INT(0, shoulder.mode_count);
@@ -249,8 +249,36 @@ int main(void)
         arm_controller_on_angle(&correction_controller,
                                 ARM_JOINT_ELBOW, -90.0f, 120u);
         arm_controller_tick(&correction_controller, 120u);
-        ASSERT_TRUE(correction_shoulder.position_count > 1);
+        ASSERT_EQ_INT(2, correction_shoulder.position_count);
+        ASSERT_EQ_INT(initial_command, correction_shoulder.last_position_tenths);
+
+        arm_controller_on_angle(
+            &correction_controller, ARM_JOINT_SHOULDER,
+            (float)initial_command / 10.0f - 2.0f, 220u);
+        arm_controller_on_angle(
+            &correction_controller, ARM_JOINT_ELBOW,
+            (float)correction_elbow.last_position_tenths / 10.0f, 220u);
+        arm_controller_tick(&correction_controller, 220u);
+        ASSERT_EQ_INT(2, correction_shoulder.position_count);
+
+        arm_controller_on_angle(
+            &correction_controller, ARM_JOINT_SHOULDER,
+            (float)initial_command / 10.0f - 2.0f, 320u);
+        arm_controller_on_angle(
+            &correction_controller, ARM_JOINT_ELBOW,
+            (float)correction_elbow.last_position_tenths / 10.0f, 320u);
+        arm_controller_tick(&correction_controller, 320u);
+        ASSERT_TRUE(correction_shoulder.position_count > 2);
         ASSERT_TRUE(correction_shoulder.last_position_tenths > initial_command);
+
+        arm_controller_on_angle(
+            &correction_controller, ARM_JOINT_SHOULDER,
+            (float)initial_command / 10.0f, 420u);
+        arm_controller_on_angle(
+            &correction_controller, ARM_JOINT_ELBOW,
+            (float)correction_elbow.last_position_tenths / 10.0f, 420u);
+        arm_controller_tick(&correction_controller, 420u);
+        ASSERT_EQ_INT(initial_command, correction_shoulder.last_position_tenths);
     }
     {
         arm_controller_t hold_controller;

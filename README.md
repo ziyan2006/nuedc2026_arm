@@ -1,6 +1,6 @@
 # STM32F103 二自由度机械臂控制系统
 
-本项目以 `STM32F103C8T6` 为控制器，驱动两台 WHEELTEC F32C 无刷电机组成二维平面机械臂，并提供 Windows 本地网页控制台。系统支持末端坐标运动、零位标定、F32C PID 调参、PD42S1 步进升降和末端电磁铁控制。
+本项目以 `STM32F103C8T6` 为控制器，驱动肩部 RMD-S-5005 RS485 电机和肘部 MS4005 V3 CAN 电机组成二维平面机械臂，并提供 Windows 本地网页控制台。系统支持末端坐标运动、零位标定、PD42S1 步进升降、末端电磁铁和 270°腕部舵机控制。
 
 可直接在浏览器离线打开的操作手册：[`README.html`](README.html)。
 
@@ -11,22 +11,23 @@
 - 二连杆逆运动学：在第一、第二象限点击目标点，固件计算关节目标并执行点到点运动。
 - 实时姿态显示：显示肩角 `J1`、肘角 `J2`、末端 `(X,Y)` 和肘部坐标；标定后即使电机失能，人工摆动也会刷新姿态。
 - 安全状态机：默认失能；关节限位、不可达目标、通信反馈超时和运动超时均会拒绝或停止运动。
-- 零位标定：将当前人工摆直的姿态定义为机械零位，不会自动寻找零位。
-- PID 调参：读取、临时写入、回读校验和确认后保存肩部/肘部 F32C PID 参数。
+- 零位标定与自动恢复：将当前人工摆直姿态的双关节机械角偏置保存到 STM32 Flash；首次保存后，上电读取电机机械角即可恢复姿态，无需重复标定。
+- PID 调参：旧命令语法仍可被解析，但肩部 RMD 与肘部 MS4005 当前统一返回 `ERR PID_UNSUPPORTED`；网页不显示 PID 调参区域。
 - 整体升降：PD42S1 TTL 光耦版使用 `PA0` 脉冲、`PA1` 方向、`PA4` 使能；当前无机械限位时采用“人工最高点确认 + 顶/底两档软行程”。
 - 末端电磁铁：`PB5` 输出 MOSFET 驱动信号；高电平吸附、低电平释放；上电默认释放。
+- 腕部舵机：`PA8 / TIM1_CH1` 输出 `50 Hz` PWM，支持 `0°～270°` 位置控制；上电自动回到 `135°` 中位并持续保持。
 - Windows 网页控制台：使用 Chrome/Edge Web Serial，通过 `start_ui.bat` 一键启动。
 
 ## 版本状态与下一步
 
-当前分支已完成**两关节 F32C + PD42S1 步进升降 + 电磁铁**的固件、网页和自动化测试改造。步进丝杆与限位尚未完成实机装配，因此本版本**尚未完成步进实机验证或烧录验收**。已移除先前试验性的腕部 RS-485 控制代码：MS4005 端子标识为 `H/L`，应按 CAN 版本规划，不能复用 RS-485 收发器和协议。
+当前分支已完成**RMD-S-5005 RS485 肩部 + MS4005 V3 CAN 肘部 + PD42S1 步进升降 + 电磁铁 + 270°腕部舵机**的软件适配。腕部舵机使用 PA8 硬件 PWM，上电自动回中；首次接线必须空载并确认机械结构不会在回中过程中发生干涉。
 
 下列升级已完成接口规划，但**尚未写入当前固件、尚未烧录、尚未实机验证**：
 
 | 规划项 | 预留引脚 / 外设 | 当前状态 | 实施前提 |
 | --- | --- | --- | --- |
 | 升降闭环步进 | `PA0` / TIM2_CH1 脉冲、`PA1` 方向、`PA4` 使能、`PA5` 下限位、`PA6` 上限位 | 固件和网页已实现；待丝杆、限位和实机验收 | 确定丝杆导程、传动比、有效行程后，标定脉冲/mm |
-| 腕部 MS4005 CAN | `PA12` / CAN_TX、`PA11` / CAN_RX | 仅规划；当前无腕部控制命令或网页控件 | 接入 3.3 V CAN 收发器、确认总线波特率/协议和终端电阻 |
+| 腕部 270°舵机 | `PA8` / TIM1_CH1 | 固件和网页已实现；待空载实机验收 | 使用独立 5～6 V 电源并与 STM32 共地 |
 
 扩展板应保留腕部 CAN 接口。步进接口已由本分支固件使用；未接好两只 NC 限位前不得进行实机运动测试。
 
@@ -35,15 +36,16 @@
 | 参数 | 当前值 |
 | --- | --- |
 | 主控制器 | STM32F103C8T6（64 KB Flash / 20 KB RAM） |
-| 关节电机 | 2 × WHEELTEC F32C |
+| 关节电机 | 肩部 `RMD-S-5005 RS485`（ID=1）+ 肘部 `MS4005 V3 CAN`（ID=1） |
 | 连杆长度 | `L1 = 122.69 mm`，`L2 = 122.69 mm` |
 | 理论最大半径 | `245.38 mm` |
 | 肩关节范围 `J1` | `0°～180°` |
 | 肘关节范围 `J2` | `-150°～+150°` |
 | 默认关节速度 | `5 RPM`（约 `30°/s`） |
-| 电机通信 | TTL `3.3 V`，`115200 8N1` |
+| 电机通信 | 肩部：USART2 `PA2/PA3` → XY-485 → RMD RS485，`115200 8N1`；肘部：CAN1 `PA12/PA11` → SN65HVD230 → MS4005 V3，`1 Mbps` |
 | 升降驱动 | 正点原子 PD42S1 TTL 光耦版，`1 kHz` 低有效步进脉冲 |
 | 末端电磁铁 | `PB5` 高电平吸附，需外接 MOSFET/继电器驱动 |
+| 腕部舵机 | `PA8 / TIM1_CH1`，`50 Hz`，`500～2500 μs` 映射 `0°～270°` |
 | 当前推荐主机连接 | USB-TTL / CH340，经 `PA9/PA10`，`115200 8N1` |
 
 ## 坐标与工作空间
@@ -63,19 +65,32 @@
 | --- | --- | --- | --- |
 | 主机串口 TX | `PA9` / USART1_TX | USB-TTL / CH340 RX；或 DX-BT24 RX | 网页控制台和调试命令输出 |
 | 主机串口 RX | `PA10` / USART1_RX | USB-TTL / CH340 TX；或 DX-BT24 TX | 命令输入 |
-| 肩部电机 TX | `PA2` / USART2_TX | 肩部 F32C RX（针 3） | 115200 8N1 |
-| 肩部电机 RX | `PA3` / USART2_RX | 肩部 F32C TX（针 1） | 反馈角度回传 |
-| 肘部电机 TX | `PB10` / USART3_TX | 肘部 F32C RX（针 3） | 115200 8N1 |
-| 肘部电机 RX | `PB11` / USART3_RX | 肘部 F32C TX（针 1） | 反馈角度回传 |
+| 肩部电机 TX | `PA2` / USART2_TX | XY-485 `RXD` | XY-485 `A` 接 RMD `485A` |
+| 肩部电机 RX | `PA3` / USART2_RX | XY-485 `TXD` | XY-485 `B` 接 RMD `485B` |
+| 肘部电机 CAN | `PA12` / CAN_TX、`PA11` / CAN_RX | SN65HVD230 TXD/RXD | CAN 1 Mbps，电机 ID=1 |
 | 步进脉冲 | `PA0` / TIM2_CH1 | PD42S1 `STP` | 1 kHz、20 µs 低有效脉冲 |
 | 步进方向 | `PA1` | PD42S1 `DIR` | 当前约定高电平为上行；若实物方向相反，调整固件常量 |
 | 步进使能 | `PA4` | PD42S1 `EN` | 低电平使能，运动停止后失能 |
 | 步进限位 | `PA5` / `PA6` | 下 / 上 NC 限位开关 | MCU 下拉输入；低电平视为触发或断线，立即停止 |
 | 末端电磁铁 | `PB5` | MOSFET / 继电器驱动输入 | 高电平吸附，默认低电平 |
+| 腕部舵机 PWM | `PA8` / TIM1_CH1 | 270°位置舵机信号线 | 上电输出 `1500 μs`，自动回到 `135°` |
 | 预留 I²C | `PB6` / `PB7` | 视觉模块 I²C SCL / SDA | 当前未被固件占用 |
 | 预留腕部 CAN | `PA12` / `PA11` | CAN 收发器 TXD/RXD | `PA12` 为 CAN_TX，`PA11` 为 CAN_RX；仅升级后使用 |
 
-两台 F32C 分别使用独立 UART，因此均可保留出厂默认地址 `ID=2`。所有 UART 都是 **3.3 V TTL**，不得直接接入 5 V 逻辑电平。
+肩部 RMD 与肘部 MS4005 的地址均为 `1`，因位于不同总线不会冲突。肩部必须经过 XY-485，不能将 RMD 的 `485A/485B` 直接接到 STM32；肘部必须经过 SN65HVD230，不能将 CANH/CANL 直接接到 STM32。两只收发器的逻辑侧均按 **3.3 V** 连接。
+
+### 肩部 RMD-S-5005 RS485 接线
+
+| XY-485 | STM32 / RMD |
+| --- | --- |
+| `VCC` | STM32 `3.3 V` |
+| `GND` | STM32 `GND`，并与通信地可靠连接 |
+| `RXD` | `PA2 / USART2_TX` |
+| `TXD` | `PA3 / USART2_RX` |
+| `A` | RMD `485A` |
+| `B` | RMD `485B` |
+
+RMD 资料采用 RS485 V1.62 帧格式：`0x3E | CMD | ID | DATA_LENGTH | HEADER_SUM | DATA... | DATA_SUM`。固件读取 `0x92` 多圈角度和 `0x94` 单圈角度，位置控制使用 `0xA4` 多圈位置闭环，失能使用 `0x80`，运行恢复使用 `0x88`。`AUX1/AUX2` 不参与通信，保持悬空。
 
 ### 步进升降与腕部扩展
 
@@ -160,7 +175,7 @@ tools\arm_debug.ps1 -Events -After 0
 
 ## 主机串口协议
 
-本节描述电脑/网页与 STM32 的**文本协议**，不是 F32C 的内部二进制电机协议。
+本节描述电脑/网页与 STM32 的**文本协议**，不是肩部 RMD RS485 或肘部 MS4005 CAN 的内部电机协议。
 
 ### 传输约定
 
@@ -179,16 +194,16 @@ tools\arm_debug.ps1 -Events -After 0
 
 | 命令 | 前置条件 | 行为与主要回复 |
 | --- | --- | --- |
-| `ENABLE` | `DISABLED` | 使能两个电机，回复 `OK ENABLING`；收到两路反馈后回复 `OK ENABLED`。 |
+| `ENABLE` | `DISABLED`，且 `CALIBRATION=TEMPORARY` 或 `SAVED` | 使能两个电机，回复 `OK ENABLING`；收到两路反馈后回复 `OK ENABLED`。未标定时返回 `ERR CALIBRATION_REQUIRED`。 |
 | `DISABLE` | 任意 | 失能两个关节、停止升降并保存升降目标，回复 `OK DISABLED`。不会释放电磁铁。 |
 | `STOP` | 任意 | 软件急停：失能两个关节、停止升降并保存升降目标，回复 `OK STOPPED`。不会释放电磁铁。 |
 | `STATUS` | 任意 | 返回机械臂状态行。 |
 | `GOTO <X_MM> <Y_MM>` | `READY` | 计算逆解并发送双关节目标；先返回 `OK MOVING ...`，随后返回 `OK REACHED`、`WARN SETTLED_WITH_ERROR` 或错误。 |
-| `ZERO PREPARE` | `DISABLED` | 打开 10 秒零位确认窗口，回复 `OK ZERO_PENDING`。 |
-| `ZERO CONFIRM` | `ZERO_PENDING` 且未超时 | 将当前姿态设为两关节零位并清除多圈累计角，回复 `OK ZEROED`；完成后保持失能。 |
-| `PID GET <SHOULDER\|ELBOW>` | `DISABLED` | 读取电机 PID，先回复 `OK PID_READING ...`，随后返回 `PID ...` 参数行。 |
-| `PID SET <JOINT> <SPEED\|POSITION> <KP\|KI> <0..255>` | `DISABLED` | 临时写入一项 PID 并自动回读校验；先回复 `OK PID_VERIFYING ...`，再返回 `PID ...` 或校验错误。 |
-| `PID SAVE <SHOULDER\|ELBOW> CONFIRM` | `DISABLED` | 将当前电机 PID 保存到电机非易失存储，回复 `OK PID_SAVED ...`。 |
+| `ZERO TEMPORARY` | `DISABLED`，且两路机械角反馈有效 | 将当前姿态作为关节零位，仅写入 RAM，回复 `OK CALIBRATION_TEMPORARY`。断电或复位后不保留。 |
+| `ZERO SAVE` | `CALIBRATION=TEMPORARY` | 将当前临时零位偏置写入 STM32 Flash，回复 `OK CALIBRATION_SAVED`；以后上电自动恢复。 |
+| `ZERO PREPARE` | `DISABLED` | 保留兼容：打开 10 秒确认窗口，回复 `OK ZERO_PENDING`。 |
+| `ZERO CONFIRM` | `ZERO_PENDING` 且未超时 | 保留兼容：把当前姿态应用为临时标定，回复 `OK CALIBRATION_TEMPORARY`；不再向电机发送置零/清圈命令。 |
+| `PID GET/SET/SAVE ...` | 任意 | 保留旧语法兼容性，当前统一返回 `ERR PID_UNSUPPORTED`。 |
 | `LIFT REFERENCE TOP` | 升降静止 | 将人工放置的最高点记为 `40000` 脉冲，回复 `OK LIFT_REFERENCE_TOP`。 |
 | `LIFT GO TOP` | 已确认最高点参考，且处于安全最低点 | 以梯形加减速升至 `40000` 脉冲，回复 `OK LIFT_MOVING TARGET=TOP`。 |
 | `LIFT GO BOTTOM` | 已确认最高点参考，且处于最高点 | 以梯形加减速降至 `4000` 脉冲（距物理最低端 `5 mm`），回复 `OK LIFT_MOVING TARGET=BOTTOM`。 |
@@ -199,26 +214,27 @@ tools\arm_debug.ps1 -Events -After 0
 | `MAGNET ON` | 任意 | 令 `PB5=1`，电磁铁吸附，返回电磁铁状态行。 |
 | `MAGNET OFF` | 任意 | 令 `PB5=0`，电磁铁释放，返回电磁铁状态行。 |
 | `MAGNET STATUS` | 任意 | 查询电磁铁状态。 |
+| `WRIST ANGLE <0..270>` | 任意 | 设置腕部舵机命令角度，允许一位小数；越界命令被拒绝。 |
+| `WRIST CENTER` | 任意 | 将腕部舵机回到 `135°` 中位。 |
+| `WRIST STATUS` | 任意 | 返回命令角度、PWM 脉宽和保持状态。 |
 | `HELP` | 任意 | 返回固件支持的命令简表。 |
 
-`<JOINT>` 只能为 `SHOULDER` 或 `ELBOW`。`<X_MM>`、`<Y_MM>` 和 `<MM>` 必须是有限浮点数；PID 值必须是 `0～255` 的整数。
+`<X_MM>`、`<Y_MM>` 和 `<MM>` 必须是有限浮点数；腕部角度必须位于 `0°～270°`。
 
 ### 状态与成功回复
 
 | 回复 | 含义 |
 | --- | --- |
 | `ARM READY DISABLED` | 固件启动完成，机械臂默认失能。 |
-| `STATUS <STATE> X=<...> Y=<...> J1=<...> J2=<...> FAULT=<N>` | 机械臂实时状态。`STATE` 为 `DISABLED`、`ENABLING`、`READY`、`MOVING`、`ZERO_PENDING` 或 `FAULT`；`FAULT=0` 表示当前无故障。坐标单位 mm，角度单位 °。 |
+| `STATUS <STATE> CALIBRATION=<NONE\|TEMPORARY\|SAVED> X=<...> Y=<...> J1=<...> J2=<...> FAULT=<N>` | 机械臂实时状态。`SAVED` 表示可跨上电自动恢复，`TEMPORARY` 仅本次上电有效，`NONE` 时禁止使能。 |
 | `OK ENABLING` / `OK ENABLED` | 已开始使能 / 两路角度反馈就绪并完成使能。 |
 | `OK MOVING X=<...> Y=<...> J1=<...> J2=<...>` | 已接受目标并开始运动；其中关节角是本次规划结果。 |
 | `OK REACHED` | 两关节均进入 `±1°` 容差。 |
 | `WARN SETTLED_WITH_ERROR` | 两关节均在 `±3°` 内持续稳定，但未达到 `±1°`；页面应以实时状态为准。 |
-| `OK ZERO_PENDING` / `OK ZEROED` | 零位确认窗口已打开 / 零位已写入。 |
-| `PID JOINT=<JOINT> SPEED_KP=<N> SPEED_KI=<N> POSITION_KP=<N> POSITION_KI=<N>` | F32C PID 参数读取或回读结果。 |
-| `OK PID_APPLIED JOINT=<...> FIELD=<...> VALUE=<N>` | PID 单项临时写入且回读校验成功。 |
-| `OK PID_SAVED JOINT=<...>` | PID 已保存到对应 F32C。 |
+| `OK CALIBRATION_TEMPORARY` / `OK CALIBRATION_SAVED` | 临时标定已应用 / 临时偏置已写入 STM32 Flash。 |
 | `LIFT STATUS MOTION=<UP\|DOWN\|STOPPED> ACTIVE=<0\|1> REFERENCE=<TOP\|NONE> ENDPOINT=<TOP\|BOTTOM\|UNKNOWN> POSITION_STEPS=<N> TARGET_STEPS=<N> RATE_HZ=<N> LOWER_LIMIT=<0\|1> UPPER_LIMIT=<0\|1> HEIGHT_MM=<N\|NA>` | 升降状态。自动模式仅在 `TOP` 与安全最低点 `BOTTOM=4000` 脉冲之间切换；`UNKNOWN` 表示未参考或正在运行。 |
 | `MAGNET STATUS ACTIVE=<0\|1>` | 电磁铁状态；`1` 为 `PB5` 高电平吸附，`0` 为低电平释放。 |
+| `WRIST STATUS ANGLE=<...> PULSE_US=<N> HOLDING=1` | 腕部舵机当前命令角度、PWM 脉宽和持续保持标志。 |
 
 ### 错误回复与处理
 
@@ -228,20 +244,14 @@ tools\arm_debug.ps1 -Events -After 0
 | `ERR BUSY` | 当前已经在执行运动；等待 `OK REACHED` / `WARN ...`，或使用 `STOP`。 |
 | `ERR UNREACHABLE` | 坐标超出两连杆最大/最小半径。 |
 | `ERR JOINT_LIMIT` | 坐标虽有逆解，但超过当前肩/肘关节限位。 |
-| `ERR FEEDBACK_TIMEOUT` | 任一电机连续约 200 ms 没有有效角度反馈；固件会同时失能两个电机。检查电机电源、TX/RX、公共地和线束。 |
+| `ERR FEEDBACK_TIMEOUT` | 任一电机连续约 300 ms 没有有效角度反馈；固件会同时失能两个电机。检查电机电源、RS485/CAN 收发器、公共地和线束。 |
 | `ERR MOTION_TIMEOUT` | 目标在 10 s 内未进入允许完成范围；检查负载、PID、机械干涉和目标是否过于接近限位。 |
 | `ERR MOTOR_IO` | 电机命令发送或控制链路失败。检查供电、串口连接和电机状态。 |
-| `ERR PID_REQUIRES_DISABLED` | PID 读取、写入或保存必须在机械臂失能时执行。 |
-| `ERR PID_BUSY` | 上一次 PID 通信尚未完成；等待返回后再操作。 |
-| `ERR PID_VERIFY_FAILED JOINT=<...> FIELD=<...> EXPECTED=<N> ACTUAL=<N>` | PID 回读值与期望值不一致；不要保存参数，先检查电机通信与电机实际参数。 |
+| `ERR PID_UNSUPPORTED` | 当前 RMD-S-5005 与 MS4005 V3 不支持通过本系统网页或文本命令调 PID。 |
 | `ERR LIFT_INVALID_HEIGHT` | `LIFT HEIGHT` 参数不是非负有限数字。 |
 | `ERR LIFT_NOT_HOMED` | 尚未触发下限完成回零，禁止上行。先发送 `LIFT HOME`。 |
 | `ERR LIFT_LIMIT_ACTIVE` / `ERR LIFT_LIMIT_FAULT` | 目标方向的限位已触发，或上下限同时为低。检查 NC 限位、线束和公共地。 |
 | `ERR INVALID_COMMAND` | 命令语法不符合本协议。 |
-
-### PID 编码说明
-
-F32C 正数 PID 写入采用一基编码：固件在线上写入正数 `N+1`，电机回读后为用户期望的 `N`；`0` 保持为 `0`。因此网页、文本命令和 `PID ...` 回读行始终使用实际 PID 值，无需手工加一。
 
 ## 首次启机与零位标定
 
@@ -249,8 +259,8 @@ F32C 正数 PID 写入采用一基编码：固件在线上写入正数 `N+1`，�
 2. 构建并烧录固件；
 3. 打开网页，连接 CH340，确认启动行 `ARM READY DISABLED`；
 4. 保持失能，人工将两段连杆沿 `+X` 方向摆直；
-5. 发送 `ZERO PREPARE`，在 10 秒内发送 `ZERO CONFIRM`；
-6. 收到 `OK ZEROED` 后，发送 `ENABLE` 并等待 `OK ENABLED`；
+5. 首次使用或机械传动关系改变后，发送 `ZERO TEMPORARY`；确认姿态正确后发送 `ZERO SAVE`；
+6. 后续上电等待 `STATUS ... CALIBRATION=SAVED`，确认页面姿态与实物一致后，发送 `ENABLE` 并等待 `OK ENABLED`；
 7. 用小范围、低风险目标开始测试，再逐步扩大工作空间；
 8. 结束后发送 `DISABLE`；出现异常时优先物理断电。
 
@@ -258,11 +268,11 @@ F32C 正数 PID 写入采用一基编码：固件在线上写入正数 `N+1`，�
 
 ### 肩部经过特定姿态后 `J1` 不再更新
 
-这通常不是逆解问题，而是肩部反馈链路在该姿态下接触不良。系统会在约 200 ms 未收到有效反馈后报告 `ERR FEEDBACK_TIMEOUT` 并同时失能，属于预期保护行为。
+这通常不是逆解问题，而是肩部反馈链路在该姿态下接触不良。系统会在连续约 300 ms 未收到有效反馈后报告 `ERR FEEDBACK_TIMEOUT` 并同时失能，属于预期保护行为。
 
 在断电条件下重点检查：
 
-1. 肩部 F32C 的 **TX（针 1）→ STM32 `PA3`** 回传线；
+1. 肩部 RMD 到 XY-485 的 `485A/485B` 与 XY-485 到 STM32 `PA2/PA3` 的线束；
 2. 肩部接口 GND 和所有设备公共地；
 3. 线束经过第一、第二象限交界时是否被拉紧、夹住或折弯；
 4. 电机供电插头是否在该姿态受力、指示灯是否异常。
@@ -274,7 +284,7 @@ F32C 正数 PID 写入采用一基编码：固件在线上写入正数 `N+1`，�
 | 路径 | 内容 |
 | --- | --- |
 | `firmware/App` | 运动学、控制状态机、命令解析、PID、升降与持久化逻辑 |
-| `firmware/BSP` | USART、F32C 串口、步进脉冲/限位、电磁铁与目标硬件 BSP |
+| `firmware/BSP` | USART、CAN、RS485 电机、步进脉冲/限位、电磁铁与腕部舵机硬件 BSP |
 | `firmware/Core` | `main`、中断和 STM32 启动文件 |
 | `web` | Web Serial / Web Bluetooth 控制台、工作空间绘制和本机调试桥客户端 |
 | `tools` | 构建、烧录、测试和网页服务脚本 |
@@ -284,6 +294,8 @@ F32C 正数 PID 写入采用一基编码：固件在线上写入正数 `N+1`，�
 
 ## 电机资料
 
-F32C 厂商资料位于本机目录 `E:\无刷电机`，包括电机手册、串口协议、上位机、STM32 例程、原理图和三维模型。该目录不纳入本仓库版本控制。
+RMD-S-5005 RS485 V1.62 协议资料位于本机目录 `E:\RMD-S-5005_RS485_Protocol_Package`，不纳入仓库版本控制。
+
+RMD-S-5005 RS485 资料位于 `E:\RMD-S-5005_RS485_Protocol_Package`，MS4005 V3 CAN 资料位于 `C:\Users\znong\Downloads\MS电机说明书..V2`；这些本机资料目录不纳入仓库版本控制。
 
 升降步进资料位于本机目录 `E:\机械臂\【正点原子】PD42S1步进电机闭环驱动器`，同样不纳入本仓库版本控制。MS4005 的 CAN 协议和接线说明应在腕部功能开始实现前与实物版本逐项核对。

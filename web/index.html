@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>二自由度机械臂控制台</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <header class="topbar">
     <div>
-      <p class="eyebrow">STM32F103 · F32C</p>
+      <p class="eyebrow">STM32F103 · RMD RS485 · MS4005 CAN</p>
       <h1>二自由度机械臂控制台</h1>
     </div>
     <span id="connectionBadge" class="connection-badge">未连接</span>
@@ -37,10 +38,10 @@
 
       <section class="zero-section">
         <div class="section-heading"><h2>零位标定</h2></div>
-        <p class="warning-copy">请保持失能，人工摆直后再标定。标定会把当前伸直姿态定义为机械零位，不会自动运动；完成后请手动使能。</p>
-        <button id="zeroPrepareButton" disabled>准备标定</button>
-        <button id="zeroConfirmButton" class="warning" disabled>确认标定</button>
-        <span id="zeroCountdown" class="countdown" aria-live="polite"></span>
+        <p class="warning-copy">请保持失能，人工摆直后点击“临时标定”。临时结果立即生效但不会写入 Flash；确认姿态正确后，再点击“保存标定结果”，以后上电将自动恢复。</p>
+        <button id="zeroPrepareButton" disabled>临时标定</button>
+        <button id="zeroConfirmButton" class="warning" disabled>保存标定结果</button>
+        <span id="zeroCountdown" class="countdown" aria-live="polite">标定状态：未标定</span>
       </section>
 
       <section class="lift-section">
@@ -70,39 +71,61 @@
         <output id="magnetStatus" class="magnet-status" aria-live="polite">未读取电磁铁状态</output>
       </section>
 
-      <section class="pid-section">
+      <section class="wrist-section">
         <div class="section-heading">
-          <h2>电机 PID 调参</h2>
-          <span>0～255</span>
+          <h2>腕部舵机</h2>
+          <span>PA8 · 270°位置舵机</span>
         </div>
-        <p class="warning-copy">请先使能并保持机械臂静止、不要发送移动命令。参数过大可能导致高频振荡，请保持可立即断电。</p>
-        <label class="pid-joint-label" for="pidJointSelect">
-          调参关节
-          <select id="pidJointSelect">
-            <option value="SHOULDER">肩部</option>
-            <option value="ELBOW">肘部</option>
-          </select>
-        </label>
-        <button id="pidReadButton" disabled>读取设备参数</button>
-        <div class="pid-field-grid">
-          <label for="pidSpeedKpInput">速度 KP</label>
-          <input id="pidSpeedKpInput" type="number" min="0" max="255" step="1" inputmode="numeric" disabled>
-          <button id="pidSpeedKpApplyButton" class="compact" disabled>临时应用</button>
-
-          <label for="pidSpeedKiInput">速度 KI</label>
-          <input id="pidSpeedKiInput" type="number" min="0" max="255" step="1" inputmode="numeric" disabled>
-          <button id="pidSpeedKiApplyButton" class="compact" disabled>临时应用</button>
-
-          <label for="pidPositionKpInput">位置 KP</label>
-          <input id="pidPositionKpInput" type="number" min="0" max="255" step="1" inputmode="numeric" disabled>
-          <button id="pidPositionKpApplyButton" class="compact" disabled>临时应用</button>
-
-          <label for="pidPositionKiInput">位置 KI</label>
-          <input id="pidPositionKiInput" type="number" min="0" max="255" step="1" inputmode="numeric" disabled>
-          <button id="pidPositionKiApplyButton" class="compact" disabled>临时应用</button>
+        <p class="warning-copy">上电后自动回中到 135°。当前角度是舵机命令角度，不是外部传感器反馈值；首次测试请保持空载。</p>
+        <div class="wrist-angle-control">
+          <label for="wristAngleInput">目标角度（0～270°）</label>
+          <div class="wrist-angle-entry">
+            <input id="wristAngleInput" type="number" min="0" max="270" step="0.1" value="135" disabled>
+            <button id="wristSetAngleButton" class="primary" disabled>移动</button>
+          </div>
         </div>
-        <button id="pidSaveButton" class="warning" disabled>保存到设备</button>
-        <output id="pidStatus" class="pid-status" aria-live="polite">请先读取参数</output>
+        <div class="wrist-preset-actions" aria-label="腕部快捷角度">
+          <button type="button" class="compact wrist-preset" data-wrist-angle="0" disabled>0°</button>
+          <button type="button" class="compact wrist-preset" data-wrist-angle="90" disabled>90°</button>
+          <button type="button" class="compact wrist-preset" data-wrist-angle="135" disabled>135°</button>
+          <button type="button" class="compact wrist-preset" data-wrist-angle="180" disabled>180°</button>
+          <button type="button" class="compact wrist-preset" data-wrist-angle="270" disabled>270°</button>
+          <button id="wristCenterButton" type="button" class="compact warning" disabled>回中</button>
+        </div>
+        <div class="wrist-metrics">
+          <output id="wristStatus" aria-live="polite">未读取腕部状态</output>
+          <span>PWM 脉宽 <strong id="wristPulse">-- μs</strong></span>
+          <span>保持状态 <strong id="wristHolding">--</strong></span>
+        </div>
+      </section>
+
+      <section class="motor-section">
+        <div class="section-heading">
+          <h2>关节电机状态</h2>
+          <span>实时反馈</span>
+        </div>
+        <div class="motor-card-grid">
+          <article class="motor-card">
+            <div class="motor-card-heading">
+              <div><strong>肩部</strong><span>RMD-S-5005 · RS485</span></div>
+              <span id="shoulderMotorOnline" class="motor-online">离线</span>
+            </div>
+            <div class="motor-metrics">
+              <span>原始角度 <strong id="shoulderMotorAngle">--°</strong></span>
+              <span>错误码 <strong id="shoulderMotorError">--</strong></span>
+            </div>
+          </article>
+          <article class="motor-card">
+            <div class="motor-card-heading">
+              <div><strong>肘部</strong><span>MS4005 V3 · CAN</span></div>
+              <span id="elbowMotorOnline" class="motor-online">离线</span>
+            </div>
+            <div class="motor-metrics">
+              <span>原始角度 <strong id="elbowMotorAngle">--°</strong></span>
+              <span>错误码 <strong id="elbowMotorError">--</strong></span>
+            </div>
+          </article>
+        </div>
       </section>
     </aside>
 

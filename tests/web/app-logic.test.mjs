@@ -35,12 +35,23 @@ import {
   hasTelemetryMismatch,
   normalizeWorkspaceTarget,
   placeTargetPopover,
+  shouldDisplaySerialEvent,
 } from '../../web/app-logic.mjs';
 
 test('poll interval follows visibility and controller state', () => {
   assert.equal(getPollInterval({ controllerState: 'MOVING' }, false), 200);
   assert.equal(getPollInterval({ controllerState: 'READY' }, false), 500);
   assert.equal(getPollInterval({ controllerState: 'MOVING' }, true), 1000);
+});
+
+test('routine telemetry stays out of the visible serial log', () => {
+  assert.equal(shouldDisplaySerialEvent({ kind: 'status' }), false);
+  assert.equal(shouldDisplaySerialEvent({ kind: 'motor-status' }), false);
+  assert.equal(shouldDisplaySerialEvent({ kind: 'lift-status' }), false);
+  assert.equal(shouldDisplaySerialEvent({ kind: 'magnet-status' }), false);
+  assert.equal(shouldDisplaySerialEvent({ kind: 'wrist-status' }), false);
+  assert.equal(shouldDisplaySerialEvent({ kind: 'moving' }), true);
+  assert.equal(shouldDisplaySerialEvent({ kind: 'error' }), true);
 });
 
 test('connection display distinguishes waiting, fresh, and stale states', () => {

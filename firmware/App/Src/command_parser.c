@@ -120,6 +120,7 @@ bool command_parse(const char *line, arm_command_t *command)
     command->pid_field = ARM_COMMAND_PID_SPEED_KP;
     command->pid_value = 0u;
     command->lift_height_mm = 0.0f;
+    command->wrist_angle_deg = 0.0f;
 
     if (token_count == 1u && strcmp(tokens[0], "ENABLE") == 0) {
         command->type = ARM_COMMAND_ENABLE;
@@ -143,6 +144,14 @@ bool command_parse(const char *line, arm_command_t *command)
     else if (token_count == 2u && strcmp(tokens[0], "ZERO") == 0 &&
              strcmp(tokens[1], "CONFIRM") == 0) {
         command->type = ARM_COMMAND_ZERO_CONFIRM;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "ZERO") == 0 &&
+             strcmp(tokens[1], "TEMPORARY") == 0) {
+        command->type = ARM_COMMAND_ZERO_TEMPORARY;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "ZERO") == 0 &&
+             strcmp(tokens[1], "SAVE") == 0) {
+        command->type = ARM_COMMAND_ZERO_SAVE;
     }
     else if (token_count == 3u && strcmp(tokens[0], "PID") == 0 &&
              strcmp(tokens[1], "GET") == 0 &&
@@ -210,6 +219,21 @@ bool command_parse(const char *line, arm_command_t *command)
     else if (token_count == 2u && strcmp(tokens[0], "MAGNET") == 0 &&
              strcmp(tokens[1], "STATUS") == 0) {
         command->type = ARM_COMMAND_MAGNET_STATUS;
+    }
+    else if (token_count == 3u && strcmp(tokens[0], "WRIST") == 0 &&
+             strcmp(tokens[1], "ANGLE") == 0 &&
+             parse_finite_float(tokens[2], &command->wrist_angle_deg) &&
+             command->wrist_angle_deg >= 0.0f &&
+             command->wrist_angle_deg <= 270.0f) {
+        command->type = ARM_COMMAND_WRIST_ANGLE;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "WRIST") == 0 &&
+             strcmp(tokens[1], "CENTER") == 0) {
+        command->type = ARM_COMMAND_WRIST_CENTER;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "WRIST") == 0 &&
+             strcmp(tokens[1], "STATUS") == 0) {
+        command->type = ARM_COMMAND_WRIST_STATUS;
     }
     else if (token_count == 3u && strcmp(tokens[0], "GOTO") == 0 &&
              parse_finite_float(tokens[1], &command->x_mm) &&

@@ -54,6 +54,10 @@ size_t f32c_build_pid(uint8_t motor_id, f32c_pid_field_t field, uint8_t value,
 size_t f32c_build_save_parameters(uint8_t motor_id,
                                   uint8_t *frame, size_t capacity);
 bool f32c_parse_feedback(const uint8_t *frame, size_t length, f32c_feedback_t *feedback);
+bool f32c_parse_feedback_at(const uint8_t *buffer, size_t length, size_t offset,
+                            f32c_feedback_t *feedback);
+f32c_feedback_type_t f32c_next_angle_feedback_type(
+    f32c_feedback_type_t current_type);
 bool f32c_parse_parameters(const uint8_t *frame, size_t length,
                            f32c_parameters_t *parameters);
 
