@@ -139,3 +139,17 @@ button:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
   .console-grid { grid-template-columns: 236px minmax(470px, 1fr) 270px; }
   .motor-metrics { grid-template-columns: 1fr; }
 }
+
+.paper-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.paper-actions button { margin: 0; }
+.paper-corner-label, .paper-status, .paper-metrics, .paper-corners { display: block; margin-top: 7px; padding: 8px; border-radius: 8px; background: #eef3f8; color: #425166; font-size: 11px; font-weight: 750; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.paper-corner-label { border: 1px solid #9dbbe0; background: #f4f8fd; color: #24548c; }
+.paper-status[data-state="SAVED"] { background: #dff3e8; color: #176744; }
+.paper-status[data-state="STALE"] { background: #ffe7e7; color: #a52d2d; }
+.paper-verify { display: grid; grid-template-columns: 1fr auto; gap: 7px; margin-top: 8px; }
+.paper-verify label { grid-column: 1 / -1; color: #68778b; font-size: 11px; font-weight: 800; }
+.paper-verify select { min-width: 0; padding: 8px; border: 1px solid #b8c2cf; border-radius: 8px; background: #fff; color: #26364a; }
+.paper-verify button { margin: 0; }
+
+.workspace-panel .paper-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid #dbe2eb; }
+.workspace-panel .paper-corners { white-space: normal; }

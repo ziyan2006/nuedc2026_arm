@@ -97,6 +97,27 @@ static bool parse_pid_field(const char *loop, const char *term,
     return false;
 }
 
+static bool parse_paper_corner(const char *text,
+                               arm_command_paper_corner_t *corner)
+{
+    if (strcmp(text, "LB") == 0) {
+        *corner = ARM_COMMAND_PAPER_CORNER_LB;
+        return true;
+    }
+    if (strcmp(text, "RB") == 0) {
+        *corner = ARM_COMMAND_PAPER_CORNER_RB;
+        return true;
+    }
+    if (strcmp(text, "RT") == 0) {
+        *corner = ARM_COMMAND_PAPER_CORNER_RT;
+        return true;
+    }
+    if (strcmp(text, "LT") == 0) {
+        *corner = ARM_COMMAND_PAPER_CORNER_LT;
+        return true;
+    }
+    return false;
+}
 bool command_parse(const char *line, arm_command_t *command)
 {
     char buffer[COMMAND_BUFFER_SIZE];
@@ -121,6 +142,7 @@ bool command_parse(const char *line, arm_command_t *command)
     command->pid_value = 0u;
     command->lift_height_mm = 0.0f;
     command->wrist_angle_deg = 0.0f;
+    command->paper_corner = ARM_COMMAND_PAPER_CORNER_LB;
 
     if (token_count == 1u && strcmp(tokens[0], "ENABLE") == 0) {
         command->type = ARM_COMMAND_ENABLE;
@@ -234,6 +256,37 @@ bool command_parse(const char *line, arm_command_t *command)
     else if (token_count == 2u && strcmp(tokens[0], "WRIST") == 0 &&
              strcmp(tokens[1], "STATUS") == 0) {
         command->type = ARM_COMMAND_WRIST_STATUS;
+    }
+    else if (token_count == 3u && strcmp(tokens[0], "PAPER") == 0 &&
+             strcmp(tokens[1], "CALIBRATION") == 0 &&
+             strcmp(tokens[2], "START") == 0) {
+        command->type = ARM_COMMAND_PAPER_CALIBRATION_START;
+    }
+    else if (token_count == 3u && strcmp(tokens[0], "PAPER") == 0 &&
+             strcmp(tokens[1], "CAPTURE") == 0 &&
+             parse_paper_corner(tokens[2], &command->paper_corner)) {
+        command->type = ARM_COMMAND_PAPER_CAPTURE;
+    }
+    else if (token_count == 3u && strcmp(tokens[0], "PAPER") == 0 &&
+             strcmp(tokens[1], "CALIBRATION") == 0 &&
+             strcmp(tokens[2], "STATUS") == 0) {
+        command->type = ARM_COMMAND_PAPER_CALIBRATION_STATUS;
+    }
+    else if (token_count == 3u && strcmp(tokens[0], "PAPER") == 0 &&
+             strcmp(tokens[1], "CALIBRATION") == 0 &&
+             strcmp(tokens[2], "SAVE") == 0) {
+        command->type = ARM_COMMAND_PAPER_CALIBRATION_SAVE;
+    }
+    else if (token_count == 3u && strcmp(tokens[0], "PAPER") == 0 &&
+             strcmp(tokens[1], "CALIBRATION") == 0 &&
+             strcmp(tokens[2], "CLEAR") == 0) {
+        command->type = ARM_COMMAND_PAPER_CALIBRATION_CLEAR;
+    }
+    else if (token_count == 4u && strcmp(tokens[0], "PAPER") == 0 &&
+             strcmp(tokens[1], "GOTO") == 0 &&
+             parse_finite_float(tokens[2], &command->x_mm) &&
+             parse_finite_float(tokens[3], &command->y_mm)) {
+        command->type = ARM_COMMAND_PAPER_GOTO;
     }
     else if (token_count == 3u && strcmp(tokens[0], "GOTO") == 0 &&
              parse_finite_float(tokens[1], &command->x_mm) &&

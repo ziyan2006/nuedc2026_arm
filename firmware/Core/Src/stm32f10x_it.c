@@ -1,6 +1,7 @@
 #include "stm32f10x_it.h"
 
 #include "bsp_serial.h"
+#include "bsp_vision_uart.h"
 #include "bsp_time.h"
 
 void SysTick_Handler(void)
@@ -20,5 +21,5 @@ void USART2_IRQHandler(void)
 
 void USART3_IRQHandler(void)
 {
-    bsp_serial_usart3_irq();
+    bsp_vision_uart_irq();
 }

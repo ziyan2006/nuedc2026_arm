@@ -18,6 +18,7 @@ export function shouldDisplaySerialEvent(event) {
     'lift-status',
     'magnet-status',
     'wrist-status',
+    'paper-status',
   ].includes(event?.kind);
 }
 

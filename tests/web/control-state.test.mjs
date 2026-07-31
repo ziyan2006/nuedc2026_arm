@@ -289,3 +289,32 @@ test('motion completion retains the displayed target but disables confirmation',
     assert.equal(state.targetValid, false);
   }
 });
+
+
+test('paper calibration telemetry is retained for the wizard and workspace overlay', () => {
+  const event = {
+    kind: 'paper-status',
+    state: 'SAVED',
+    mask: 15,
+    scale: 1,
+    rotation: 8.5,
+    rms: 1.1,
+    maxError: 2.2,
+    corners: {
+      LB: { x: 1, y: 2 },
+      RB: { x: 3, y: 4 },
+      RT: { x: 5, y: 6 },
+      LT: { x: 7, y: 8 },
+    },
+  };
+  const state = reduceFirmwareEvent(createControlState(), event);
+  assert.deepEqual(state.paper, {
+    state: 'SAVED',
+    mask: 15,
+    scale: 1,
+    rotation: 8.5,
+    rms: 1.1,
+    maxError: 2.2,
+    corners: event.corners,
+  });
+});

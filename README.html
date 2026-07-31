@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="STM32F103 二自由度机械臂控制系统的离线操作手册、当前接线和升级接口规划。">
+  <meta name="description" content="STM32F103 二自由度机械臂控制系统的离线操作手册，包含接线、A4 四点标定、MaixCAM2 协议和自动抓取流程。">
   <link rel="icon" href="data:,">
   <title>STM32F103 二自由度机械臂控制系统 · 操作手册</title>
   <style>
@@ -142,11 +142,12 @@
   <header class="hero">
     <p class="eyebrow">Offline operation manual · Windows / STM32F103</p>
     <h1>二自由度机械臂控制系统</h1>
-    <p>当前分支：STM32F103 + RMD-S-5005 RS485 肩部电机 + MS4005 V3 CAN 肘部电机 + PD42S1 步进升降 + 末端电磁铁 + 270°腕部舵机。本文档覆盖接线、烧录、网页控制、主机串口协议和现场故障排查。</p>
+    <p>当前分支：STM32F103 + RMD-S-5005 RS485 肩部电机 + MS4005 V3 CAN 肘部电机 + PD42S1 步进升降 + 末端电磁铁 + 270°腕部舵机。本文档覆盖接线、烧录、网页控制、A4 四点坐标标定、MaixCAM2 自动抓取协议和现场故障排查。</p>
     <div class="hero-meta">
       <span>连杆 122.69 mm × 2</span>
       <span>最大半径 245.38 mm</span>
       <span>推荐主机串口 115200 8N1</span>
+      <span>MaixCAM2 UART 115200 8N1</span>
       <span>默认安全状态：失能</span>
     </div>
   </header>
@@ -160,6 +161,7 @@
       <a href="#build">构建与烧录</a>
       <a href="#web">网页控制台</a>
       <a href="#protocol">主机串口协议</a>
+      <a href="#paper">A4 与 MaixCAM2</a>
       <a href="#startup">首次启机</a>
       <a href="#troubleshooting">故障排查</a>
       <a href="#layout">目录说明</a>
@@ -189,7 +191,7 @@
 
       <section id="roadmap">
         <h2><a class="anchor" href="#roadmap">版本状态与下一步</a></h2>
-        <div class="callout ok"><strong>当前分支状态：</strong>肩部 RMD-S-5005 RS485、肘部 MS4005 V3 CAN、PD42S1 步进升降、末端电磁铁和 270°腕部舵机的协议适配、固件构建、网页回归测试和主机协议测试已完成。腕部舵机上电自动回到 135°，首次接线必须独立供电、空载低速验证。</div>
+        <div class="callout ok"><strong>当前分支状态：</strong>肩部 RMD-S-5005 RS485、肘部 MS4005 V3 CAN、PD42S1 步进升降、末端电磁铁、270°腕部舵机、A4 四点标定、MaixCAM2 UART 协议和自动抓取状态机均已完成代码适配。腕部舵机上电自动回到 135°，所有执行器首次接线必须独立供电、空载低速验证。</div>
         <div class="table-wrap">
           <table>
             <caption>当前实现与后续验收</caption>
@@ -197,10 +199,12 @@
             <tbody>
               <tr><td>闭环步进升降</td><td>PA0 脉冲、PA1 方向、PA4 使能、PA5/PA6 限位</td><td>固件和网页已实现；待丝杆、限位和实机验收</td><td>确定丝杆导程、传动比、有效行程并标定脉冲/mm</td></tr>
               <tr><td>270°腕部舵机</td><td>PA8 / TIM1_CH1</td><td>固件和网页已实现；上电自动回中</td><td>独立 5～6 V 供电、共地并完成空载验收</td></tr>
+              <tr><td>A4 四点标定</td><td>网页 + STM32 Flash</td><td>采集、拟合、保存、清除和五点验证已实现</td><td>纸张与机械臂底座固定，完成四角与中心误差验收</td></tr>
+              <tr><td>MaixCAM2 自动任务</td><td>PB10/PB11 / USART3</td><td>CRC16、幂等和抓取放置状态机已实现</td><td>与视觉队友完成 3.3 V UART 联调和连续任务测试</td></tr>
             </tbody>
           </table>
         </div>
-        <p>步进接口已由当前分支使用；未接好两只 NC 限位前不得进行实机运动测试。腕部舵机第一阶段只控制相对小臂角度，不做肩肘补偿、不保存掉电角度，也没有真实角度反馈。</p>
+        <p>当前未安装机械限位，升降依靠“上电前人工置于最高点 + 顶/底两档软行程”，因此必须保留机械安全余量。网页手动控制腕部舵机时只设置相对小臂角度；MaixCAM2 自动任务会根据源点和目标点的小臂姿态计算腕部补偿，但舵机仍没有真实角度反馈。</p>
       </section>
 
       <section id="hardware">
@@ -215,9 +219,11 @@
               <tr><td>肩部 RMD TX</td><td>PA2 / USART2_TX</td><td>XY-485 RXD</td><td>XY-485 A → RMD 485A</td></tr>
               <tr><td>肩部 RMD RX</td><td>PA3 / USART2_RX</td><td>XY-485 TXD</td><td>XY-485 B → RMD 485B</td></tr>
               <tr><td>肘部 CAN TX / RX</td><td>PA12 / PA11 / CAN1</td><td>SN65HVD230 TXD / RXD</td><td>CAN 1 Mbps，电机 CAN ID=1</td></tr>
+              <tr><td>MaixCAM2 TX</td><td>PB10 / USART3_TX</td><td>MaixCAM2 UART RX</td><td>3.3 V TTL，115200 8N1</td></tr>
+              <tr><td>MaixCAM2 RX</td><td>PB11 / USART3_RX</td><td>MaixCAM2 UART TX</td><td>3.3 V TTL，115200 8N1</td></tr>
               <tr><td>步进脉冲</td><td>PA0 / TIM2_CH1</td><td>PD42S1 STP</td><td>1 kHz、20 µs 低有效脉冲</td></tr>
               <tr><td>步进方向 / 使能</td><td>PA1 / PA4</td><td>PD42S1 DIR / EN</td><td>高电平方向为上行；EN 低电平使能</td></tr>
-              <tr><td>步进限位</td><td>PA5 / PA6</td><td>下 / 上 NC 限位</td><td>低电平为触发或断线，立即停止</td></tr>
+              <tr><td>步进限位预留</td><td>PA5 / PA6</td><td>下 / 上 NC 限位</td><td>当前默认禁用；启用后低电平视为触发或断线</td></tr>
               <tr><td>末端电磁铁</td><td>PB5</td><td>MOSFET / 继电器驱动输入</td><td>高电平吸附，上电默认低电平</td></tr>
               <tr><td>预留 I²C</td><td>PB6 / PB7</td><td>视觉模块 SCL / SDA</td><td>当前未被固件占用</td></tr>
               <tr><td>腕部舵机 PWM</td><td>PA8 / TIM1_CH1</td><td>270°舵机信号线</td><td>50 Hz，500～2500 μs 对应 0°～270°，上电 135°</td></tr>
@@ -229,13 +235,14 @@
         </div>
         <ul>
           <li>电机使用独立 <code>8～15 V</code> 电源；不得由 STM32 的 <code>5 V</code> 或 <code>3.3 V</code> 引脚供电。</li>
-          <li>STM32、CH340、两个电机、舵机/步进驱动、电磁铁和后续 CAN 收发器必须共地。</li>
+          <li>STM32、CH340、两个电机、舵机/步进驱动、电磁铁、MaixCAM2 和 CAN/RS485 收发器必须共地。</li>
           <li>所有 UART 都是 <strong>3.3 V TTL</strong>，不能直接接 5 V 逻辑电平。</li>
         </ul>
-        <h3>步进与腕部扩展预留</h3>
+        <h3>关节总线、步进与腕部</h3>
         <p>肩部 RMD-S-5005 使用 RS485 V1.62 协议，电机 ID 为 <code>1</code>（三位拨码均为 OFF）。XY-485 使用 <code>3.3 V</code> 供电并自动收发：<code>VCC → 3.3 V</code>、<code>GND → GND</code>、<code>RXD → PA2</code>、<code>TXD → PA3</code>、<code>A → 485A</code>、<code>B → 485B</code>。RMD 的 <code>AUX1/AUX2</code> 悬空。固件使用 <code>0x92</code>/<code>0x94</code> 读取角度，使用 <code>0xA4</code> 多圈位置闭环。</p>
         <p>PD42S1 TTL 光耦版采用共阳、低有效接线：<code>COM → 3.3 V</code>、<code>PA0 → STEP</code>、<code>PA1 → DIR</code>、<code>PA4 → EN</code>，并与 MCU 共地。当前无外接限位，<code>PA5/PA6</code> 未启用。丝杆导程 <code>4 mm</code>、行程 <code>50 mm</code>，16 细分时全行程为 <code>40000</code> 脉冲（<code>800 pulses/mm</code>）；自动范围为 <code>4000～40000</code> 脉冲，<code>4000</code> 脉冲距物理最低端 <code>5 mm</code>。固件使用起止 <code>1 kHz</code>、中段 <code>8 kHz</code>、<code>750 ms</code> 线性加减速。每次上电后先在失能状态人工放到最高点，再执行 <code>LIFT REFERENCE TOP</code>；端点互锁后，最高点只能下降到安全最低点，安全最低点只能上升到最高点。</p>
         <p>肘部 MS4005 V3 经 <code>SN65HVD230</code> 连接：<code>PA12 → TXD/D</code>、<code>PA11 ← RXD/R</code>、收发器 <code>CANH/CANL → 电机 H/L</code>。CAN 为 <code>1 Mbps</code>、电机 ID 为 <code>1</code>；总线保持公共地，并且仅在两端保留两个 <code>120 Ω</code> 终端。腕部舵机信号线接 <code>PA8</code>，电源使用独立 <code>5～6 V</code>，地线与 STM32 共地。</p>
+        <p>MaixCAM2 使用独立的 USART3：<code>PB10 / TX → Maix RX</code>、<code>PB11 / RX ← Maix TX</code>，通信参数为 <code>115200 8N1</code>、3.3 V TTL。该接口不与网页 USART1 共用，视觉模块应独立供电并与 STM32 共地。</p>
       </section>
 
       <section id="build">
@@ -302,6 +309,11 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
                <tr><td>WRIST ANGLE &lt;0..270&gt;</td><td>任意</td><td>设置腕部舵机目标角度，允许一位小数；越界返回 <code>ERR WRIST_ANGLE_RANGE</code>。</td></tr>
                <tr><td>WRIST CENTER</td><td>任意</td><td>将腕部舵机回到 <code>135°</code> 中位。</td></tr>
                <tr><td>WRIST STATUS</td><td>任意</td><td>查询角度、PWM 脉宽和保持状态。</td></tr>
+               <tr><td>PAPER CALIBRATION START</td><td>已有有效关节零位，机械臂失能</td><td>清空暂存角点并开始按 LB、RB、RT、LT 采集。</td></tr>
+               <tr><td>PAPER CAPTURE &lt;LB|RB|RT|LT&gt;</td><td>两路角度反馈有效</td><td>固件快照当前末端坐标；四点完成后返回拟合结果。</td></tr>
+               <tr><td>PAPER CALIBRATION STATUS / SAVE / CLEAR</td><td>按操作要求</td><td>查询拟合、写入 Flash 或清除纸面标定。</td></tr>
+               <tr><td>PAPER GOTO &lt;X_MM&gt; &lt;Y_MM&gt;</td><td>READY 且 A4 标定有效</td><td>将纸面毫米坐标映射为机械臂坐标并执行平面移动。</td></tr>
+               <tr><td>PID GET/SET/SAVE ...</td><td>任意</td><td>仅保留旧语法兼容，当前统一返回 <code>ERR PID_UNSUPPORTED</code>。</td></tr>
                <tr><td>HELP</td><td>任意</td><td>返回固件支持命令的简表。</td></tr>
             </tbody>
           </table>
@@ -318,10 +330,11 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>OK MOVING X=&lt;...&gt; Y=&lt;...&gt; J1=&lt;...&gt; J2=&lt;...&gt;</td><td>目标已接受，后续等待完成或错误回复。</td></tr>
               <tr><td>OK REACHED</td><td>两关节进入 ±1° 到位容差。</td></tr>
               <tr><td>WARN SETTLED_WITH_ERROR</td><td>两关节在 ±3° 内稳定但未达到 ±1°；以实时状态为准。</td></tr>
-              <tr><td>PID JOINT=&lt;...&gt; SPEED_KP=&lt;N&gt; SPEED_KI=&lt;N&gt; POSITION_KP=&lt;N&gt; POSITION_KI=&lt;N&gt;</td><td>PID 读取或回读结果。</td></tr>
               <tr><td>LIFT STATUS ... REFERENCE=&lt;TOP|NONE&gt; ENDPOINT=&lt;TOP|BOTTOM|UNKNOWN&gt; POSITION_STEPS=&lt;N&gt; TARGET_STEPS=&lt;N&gt; RATE_HZ=&lt;N&gt;</td><td>人工参考、端点互锁、软行程位置、目标与实时频率；没有机械限位时不构成真实防撞保护。</td></tr>
                <tr><td>MAGNET STATUS ACTIVE=&lt;0|1&gt;</td><td><code>1</code> 为 PB5 高电平吸附，<code>0</code> 为低电平释放。</td></tr>
                <tr><td>WRIST STATUS ANGLE=&lt;...&gt; PULSE_US=&lt;N&gt; HOLDING=1</td><td>腕部舵机当前命令角度、PWM 脉宽和持续保持标志。</td></tr>
+               <tr><td>PAPER STATUS STATE=&lt;NONE|STAGED|SAVED|STALE&gt; ...</td><td>A4 标定状态、拟合参数、残差和角点采集情况。</td></tr>
+               <tr><td>PAPER CORNER NAME=&lt;...&gt; ARM_X=&lt;...&gt; ARM_Y=&lt;...&gt;</td><td>固件在采集瞬间快照的角点机械臂坐标。</td></tr>
             </tbody>
           </table>
         </div>
@@ -338,10 +351,37 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>ERR MOTOR_IO</td><td>电机命令发送或控制链路失败；检查供电、串口和电机状态。</td></tr>
               <tr><td>ERR PID_UNSUPPORTED</td><td>当前 RMD-S-5005 与 MS4005 V3 不支持通过本系统网页或文本命令调 PID。</td></tr>
               <tr><td>ERR LIFT_REFERENCE_REQUIRED / ERR LIFT_BUSY / ERR LIFT_TARGET_RANGE</td><td>先手动放置到最高点并确认参考；等待当前升降完成；目标必须处于软行程内。</td></tr>
+              <tr><td>ERR PAPER_CALIBRATION_REQUIRED / ERR PAPER_CALIBRATION_STALE</td><td>尚未保存 A4 标定，或关节零位/连杆配置已改变；重新完成四点采集并保存。</td></tr>
+              <tr><td>ERR PAPER_CAPTURE_FEEDBACK / ERR PAPER_CORNER_ORDER / ERR PAPER_FIT_ERROR</td><td>检查两路角度反馈、角点顺序以及拟合比例和残差。</td></tr>
               <tr><td>ERR LIFT_INVALID_HEIGHT / ERR INVALID_COMMAND</td><td>检查参数和命令语法。</td></tr>
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section id="paper">
+        <h2><a class="anchor" href="#paper">A4 纸坐标标定与 MaixCAM2</a></h2>
+        <h3>纸面坐标约定</h3>
+        <p>A4 纸横放，单位为毫米：左下角 <code>LB=(0,0)</code>、右下角 <code>RB=(297,0)</code>、右上角 <code>RT=(297,210)</code>、左上角 <code>LT=(0,210)</code>。<code>+X</code> 沿长边向右，<code>+Y</code> 沿短边向上。</p>
+        <h3>网页四点标定</h3>
+        <ol>
+          <li>先完成有效的关节零位标定，保持机械臂失能并确认两路角度反馈在线。</li>
+          <li>在网页“A4 纸坐标标定”区域点击“开始四点标定”。</li>
+          <li>人工拖动末端依次对准 <code>LB → RB → RT → LT</code>，每到一点点击“记录当前点”。固件直接快照当前末端坐标，避免使用网页缓存值。</li>
+          <li>四点完成后检查比例、纸面旋转角、RMS 和最大残差；满足条件后保存到 STM32 Flash。</li>
+          <li>使能机械臂，并在升降位于顶部、电磁铁关闭时验证中心和四角。</li>
+        </ol>
+        <div class="callout"><strong>保存门限：</strong>比例 <code>0.90～1.10</code>，RMS 不超过 <code>3 mm</code>，最大残差不超过 <code>5 mm</code>。重新保存关节零位或修改连杆长度后，纸面标定自动变为 <code>STALE</code>。</div>
+        <h3>MaixCAM2 专用 UART</h3>
+        <pre><code>STM32 PB10 / USART3_TX → MaixCAM2 RX
+STM32 PB11 / USART3_RX ← MaixCAM2 TX
+STM32 GND              ↔ MaixCAM2 GND
+115200 8N1，3.3 V TTL</code></pre>
+        <p>视觉模块发送的任务帧为：</p>
+        <pre><code>$TASK,&lt;SEQ&gt;,&lt;SX&gt;,&lt;SY&gt;,&lt;TX&gt;,&lt;TY&gt;,&lt;ROT&gt;*&lt;CRC16&gt;\r\n</code></pre>
+        <p>STM32 采用显式 <code>ARM → READY → TASK → DONE/ERR → DISARM</code> 流程。任务序号用于幂等处理；重复发送同一个 <code>SEQ</code> 不会造成二次抓取。自动流程包含移动源点、下降、吸附、上升、移动目标、腕部相对旋转补偿、下降释放和返回顶部。</p>
+        <div class="callout danger"><strong>安全行为：</strong><code>TASK</code> 不会隐式使能；<code>STOP</code> 或任务故障时，如果电磁铁已经吸附，固件保持吸附，不会自动丢弃碎片。</div>
+        <p>完整帧格式、CRC16-CCITT-FALSE 参考代码、状态机、错误码和联调顺序见 <a href="docs/maixcam2-arm-protocol.md">docs/maixcam2-arm-protocol.md</a>。</p>
       </section>
 
       <section id="startup">
@@ -383,16 +423,17 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
           <table>
             <caption>仓库结构</caption>
             <tbody>
-              <tr><th>firmware/App</th><td>运动学、控制状态机、命令解析、PID、升降与持久化逻辑</td></tr>
-              <tr><th>firmware/BSP</th><td>USART、CAN、RS485 电机、步进脉冲/限位、电磁铁与腕部舵机 BSP</td></tr>
+              <tr><th>firmware/App</th><td>运动学、控制状态机、命令解析、纸面标定、Maix 协议、自动抓取、升降与持久化逻辑</td></tr>
+              <tr><th>firmware/BSP</th><td>USART、CAN、RS485 电机、MaixCAM2 UART、Flash、步进、电磁铁与腕部舵机 BSP</td></tr>
               <tr><th>firmware/Core</th><td>main、中断和 STM32 启动文件</td></tr>
               <tr><th>web</th><td>Web Serial / Web Bluetooth 控制台、工作空间绘制和本机调试桥客户端</td></tr>
               <tr><th>tools</th><td>构建、烧录、测试和网页服务脚本</td></tr>
               <tr><th>tests</th><td>C 主机单元测试与网页测试</td></tr>
-              <tr><th>docs</th><td>扩展板引脚、接线和实机上电检查单</td></tr>
+              <tr><th>docs</th><td>扩展板引脚、MaixCAM2 协议和实机上电检查单</td></tr>
             </tbody>
           </table>
         </div>
+        <p><a href="docs/expansion-board-pinout.md">扩展板引脚清单</a> · <a href="docs/bringup-checklist.md">实机上电检查</a> · <a href="docs/maixcam2-arm-protocol.md">MaixCAM2 联调协议</a></p>
         <p>RMD-S-5005 RS485 资料位于本机 <code>E:\RMD-S-5005_RS485_Protocol_Package</code>，MS4005 V3 CAN 资料位于 <code>C:\Users\znong\Downloads\MS电机说明书..V2</code>；这些目录不纳入仓库版本控制。</p>
       </section>
     </main>

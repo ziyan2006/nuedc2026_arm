@@ -12,6 +12,15 @@ int main(void)
     ASSERT_NEAR(1.0f, ARM_SHOULDER_DIRECTION, 0.001f);
     ASSERT_NEAR(-1.0f, ARM_ELBOW_DIRECTION, 0.001f);
 
+    ASSERT_NEAR(180.9f,
+                arm_joint_angle_from_mechanical(225.2f, 44.3f, 1.0f,
+                                                0.0f, 180.0f),
+                0.05f);
+    ASSERT_NEAR(20.0f,
+                arm_joint_angle_from_mechanical(10.0f, 350.0f, 1.0f,
+                                                0.0f, 180.0f),
+                0.05f);
+
     arm_forward(0.0f, 0.0f, &point);
     ASSERT_NEAR(ARM_LINK_1_MM + ARM_LINK_2_MM, point.x_mm, 0.02f);
     ASSERT_NEAR(0.0f, point.y_mm, 0.02f);

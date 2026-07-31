@@ -82,6 +82,20 @@ int main(void)
     ASSERT_EQ_INT(ARM_COMMAND_WRIST_CENTER, command.type);
     ASSERT_TRUE(command_parse("WRIST STATUS", &command));
     ASSERT_EQ_INT(ARM_COMMAND_WRIST_STATUS, command.type);
+    ASSERT_TRUE(command_parse("PAPER CALIBRATION START", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_PAPER_CALIBRATION_START, command.type);
+    ASSERT_TRUE(command_parse("PAPER CAPTURE RT", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_PAPER_CAPTURE, command.type);
+    ASSERT_EQ_INT(ARM_COMMAND_PAPER_CORNER_RT, command.paper_corner);
+    ASSERT_TRUE(command_parse("PAPER CALIBRATION STATUS", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_PAPER_CALIBRATION_STATUS, command.type);
+    ASSERT_TRUE(command_parse("PAPER CALIBRATION SAVE", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_PAPER_CALIBRATION_SAVE, command.type);
+    ASSERT_TRUE(command_parse("PAPER CALIBRATION CLEAR", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_PAPER_CALIBRATION_CLEAR, command.type);
+    ASSERT_TRUE(command_parse("PAPER GOTO 148.5 105", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_PAPER_GOTO, command.type);
+    ASSERT_NEAR(148.5f, command.x_mm, 0.001f);
 
     ASSERT_TRUE(!command_parse("GOTO 10", &command));
     ASSERT_TRUE(!command_parse("GOTO nan 20", &command));
@@ -102,6 +116,8 @@ int main(void)
     ASSERT_TRUE(!command_parse("WRIST ANGLE 270.1", &command));
     ASSERT_TRUE(!command_parse("WRIST ANGLE nan", &command));
     ASSERT_TRUE(!command_parse("WRIST CENTER EXTRA", &command));
+    ASSERT_TRUE(!command_parse("PAPER CAPTURE CENTER", &command));
+    ASSERT_TRUE(!command_parse("PAPER GOTO 300 20 EXTRA", &command));
     ASSERT_TRUE(!command_parse("", &command));
     ASSERT_TRUE(!command_parse(NULL, &command));
     ASSERT_TRUE(!command_parse("STATUS", NULL));

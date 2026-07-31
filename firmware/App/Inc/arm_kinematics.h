@@ -22,5 +22,10 @@ void arm_forward(float shoulder_deg, float elbow_deg, arm_point_t *point);
 arm_ik_status_t arm_inverse(float x_mm, float y_mm,
                             float current_shoulder_deg, float current_elbow_deg,
                             arm_ik_solution_t *solution);
+float arm_joint_angle_from_mechanical(float mechanical_deg,
+                                      float zero_offset_deg,
+                                      float direction,
+                                      float minimum_deg,
+                                      float maximum_deg);
 
 #endif

@@ -24,32 +24,22 @@ static char pc_ready_buffer[PC_LINE_CAPACITY];
 static volatile uint16_t pc_receive_length;
 static volatile bool pc_line_ready;
 static volatile bool pc_overflow;
-
-static motor_serial_state_t motor_states[2] = {
-    {USART2, DMA1_Channel6, DMA1_FLAG_GL6, {0}, {0}, 0u, false},
-    {USART3, DMA1_Channel3, DMA1_FLAG_GL3, {0}, {0}, 0u, false}
+static motor_serial_state_t shoulder_state = {
+    USART2, DMA1_Channel6, DMA1_FLAG_GL6, {0}, {0}, 0u, false
 };
 
 static void configure_gpio(void)
 {
     GPIO_InitTypeDef gpio;
 
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA |
-                           RCC_APB2Periph_GPIOB |
-                           RCC_APB2Periph_AFIO, ENABLE);
-
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_AFIO, ENABLE);
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
     gpio.GPIO_Mode = GPIO_Mode_AF_PP;
     gpio.GPIO_Pin = GPIO_Pin_9 | GPIO_Pin_2;
     GPIO_Init(GPIOA, &gpio);
-    gpio.GPIO_Pin = GPIO_Pin_10;
-    GPIO_Init(GPIOB, &gpio);
-
     gpio.GPIO_Mode = GPIO_Mode_IN_FLOATING;
     gpio.GPIO_Pin = GPIO_Pin_10 | GPIO_Pin_3;
     GPIO_Init(GPIOA, &gpio);
-    gpio.GPIO_Pin = GPIO_Pin_11;
-    GPIO_Init(GPIOB, &gpio);
 }
 
 static void configure_usart(USART_TypeDef *usart, uint32_t baudrate)
@@ -98,26 +88,21 @@ static void configure_interrupts(void)
     interrupt.NVIC_IRQChannelPreemptionPriority = 1u;
     interrupt.NVIC_IRQChannelSubPriority = 0u;
     interrupt.NVIC_IRQChannelCmd = ENABLE;
-
     interrupt.NVIC_IRQChannel = USART1_IRQn;
     NVIC_Init(&interrupt);
     interrupt.NVIC_IRQChannel = USART2_IRQn;
-    NVIC_Init(&interrupt);
-    interrupt.NVIC_IRQChannel = USART3_IRQn;
     NVIC_Init(&interrupt);
 }
 
 void bsp_serial_init(void)
 {
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_USART1, ENABLE);
-    RCC_APB1PeriphClockCmd(RCC_APB1Periph_USART2 | RCC_APB1Periph_USART3, ENABLE);
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_USART2, ENABLE);
     RCC_AHBPeriphClockCmd(RCC_AHBPeriph_DMA1, ENABLE);
     configure_gpio();
     configure_usart(USART1, 115200u);
     configure_usart(USART2, 115200u);
-    configure_usart(USART3, 115200u);
-    configure_motor_dma(&motor_states[BSP_MOTOR_SHOULDER]);
-    configure_motor_dma(&motor_states[BSP_MOTOR_ELBOW]);
+    configure_motor_dma(&shoulder_state);
     USART_ITConfig(USART1, USART_IT_RXNE, ENABLE);
     configure_interrupts();
 }
@@ -155,69 +140,59 @@ void bsp_pc_write(const char *text)
 
 bool bsp_motor_send(bsp_motor_t motor, const uint8_t *data, size_t length)
 {
-    USART_TypeDef *usart;
     size_t index;
 
-    if (motor > BSP_MOTOR_ELBOW || data == NULL || length == 0u) {
+    if (motor != BSP_MOTOR_SHOULDER || data == NULL || length == 0u) {
         return false;
     }
-    usart = motor_states[(unsigned int)motor].usart;
     for (index = 0u; index < length; ++index) {
-        while (USART_GetFlagStatus(usart, USART_FLAG_TXE) == RESET) {
+        while (USART_GetFlagStatus(USART2, USART_FLAG_TXE) == RESET) {
         }
-        USART_SendData(usart, data[index]);
+        USART_SendData(USART2, data[index]);
     }
-    while (USART_GetFlagStatus(usart, USART_FLAG_TC) == RESET) {
+    while (USART_GetFlagStatus(USART2, USART_FLAG_TC) == RESET) {
     }
     return true;
 }
 
 bool bsp_motor_set_baudrate(bsp_motor_t motor, uint32_t baudrate)
 {
-    motor_serial_state_t *state;
     volatile uint32_t status;
 
-    if (motor > BSP_MOTOR_ELBOW || baudrate == 0u) {
+    if (motor != BSP_MOTOR_SHOULDER || baudrate == 0u) {
         return false;
     }
-
-    state = &motor_states[(unsigned int)motor];
-    USART_ITConfig(state->usart, USART_IT_IDLE, DISABLE);
-    USART_DMACmd(state->usart, USART_DMAReq_Rx, DISABLE);
-    DMA_Cmd(state->dma_channel, DISABLE);
-    state->ready = false;
-    state->ready_length = 0u;
-    status = state->usart->SR;
-    status = state->usart->DR;
+    USART_ITConfig(USART2, USART_IT_IDLE, DISABLE);
+    USART_DMACmd(USART2, USART_DMAReq_Rx, DISABLE);
+    DMA_Cmd(shoulder_state.dma_channel, DISABLE);
+    shoulder_state.ready = false;
+    shoulder_state.ready_length = 0u;
+    status = USART2->SR;
+    status = USART2->DR;
     (void)status;
-
-    USART_Cmd(state->usart, DISABLE);
-    configure_usart(state->usart, baudrate);
-    configure_motor_dma(state);
+    USART_Cmd(USART2, DISABLE);
+    configure_usart(USART2, baudrate);
+    configure_motor_dma(&shoulder_state);
     return true;
 }
 
 bool bsp_motor_take_frame(bsp_motor_t motor, uint8_t *frame,
                           size_t capacity, size_t *length)
 {
-    motor_serial_state_t *state;
     size_t index;
 
-    if (motor > BSP_MOTOR_ELBOW || frame == NULL || length == NULL) {
+    if (motor != BSP_MOTOR_SHOULDER || frame == NULL || length == NULL ||
+        !shoulder_state.ready || capacity < shoulder_state.ready_length) {
         return false;
     }
-    state = &motor_states[(unsigned int)motor];
-    if (!state->ready || capacity < state->ready_length) {
-        return false;
+    USART_ITConfig(USART2, USART_IT_IDLE, DISABLE);
+    for (index = 0u; index < shoulder_state.ready_length; ++index) {
+        frame[index] = shoulder_state.ready_buffer[index];
     }
-    USART_ITConfig(state->usart, USART_IT_IDLE, DISABLE);
-    for (index = 0u; index < state->ready_length; ++index) {
-        frame[index] = state->ready_buffer[index];
-    }
-    *length = state->ready_length;
-    state->ready = false;
-    state->ready_length = 0u;
-    USART_ITConfig(state->usart, USART_IT_IDLE, ENABLE);
+    *length = shoulder_state.ready_length;
+    shoulder_state.ready = false;
+    shoulder_state.ready_length = 0u;
+    USART_ITConfig(USART2, USART_IT_IDLE, ENABLE);
     return true;
 }
 
@@ -252,39 +227,29 @@ void bsp_serial_usart1_irq(void)
     }
 }
 
-static void handle_motor_idle(motor_serial_state_t *state)
+void bsp_serial_usart2_irq(void)
 {
     uint16_t received;
     uint16_t index;
     volatile uint32_t status;
 
-    if (USART_GetITStatus(state->usart, USART_IT_IDLE) == RESET) {
+    if (USART_GetITStatus(USART2, USART_IT_IDLE) == RESET) {
         return;
     }
-    status = state->usart->SR;
-    status = state->usart->DR;
+    status = USART2->SR;
+    status = USART2->DR;
     (void)status;
-    DMA_Cmd(state->dma_channel, DISABLE);
+    DMA_Cmd(shoulder_state.dma_channel, DISABLE);
     received = (uint16_t)(MOTOR_FRAME_CAPACITY -
-                          DMA_GetCurrDataCounter(state->dma_channel));
-    if (!state->ready && received > 0u) {
+                          DMA_GetCurrDataCounter(shoulder_state.dma_channel));
+    if (!shoulder_state.ready && received > 0u) {
         for (index = 0u; index < received; ++index) {
-            state->ready_buffer[index] = state->dma_buffer[index];
+            shoulder_state.ready_buffer[index] = shoulder_state.dma_buffer[index];
         }
-        state->ready_length = received;
-        state->ready = true;
+        shoulder_state.ready_length = received;
+        shoulder_state.ready = true;
     }
-    DMA_ClearFlag(state->dma_flag);
-    DMA_SetCurrDataCounter(state->dma_channel, MOTOR_FRAME_CAPACITY);
-    DMA_Cmd(state->dma_channel, ENABLE);
-}
-
-void bsp_serial_usart2_irq(void)
-{
-    handle_motor_idle(&motor_states[BSP_MOTOR_SHOULDER]);
-}
-
-void bsp_serial_usart3_irq(void)
-{
-    handle_motor_idle(&motor_states[BSP_MOTOR_ELBOW]);
+    DMA_ClearFlag(shoulder_state.dma_flag);
+    DMA_SetCurrDataCounter(shoulder_state.dma_channel, MOTOR_FRAME_CAPACITY);
+    DMA_Cmd(shoulder_state.dma_channel, ENABLE);
 }

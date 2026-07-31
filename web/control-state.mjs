@@ -52,6 +52,15 @@ export function createControlState() {
       pulseUs: null,
       holding: false,
     },
+    paper: {
+      state: 'NONE',
+      mask: 0,
+      scale: null,
+      rotation: null,
+      rms: null,
+      maxError: null,
+      corners: { LB: null, RB: null, RT: null, LT: null },
+    },
   };
 }
 
@@ -133,6 +142,49 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
         angle: event.angle,
         pulseUs: event.pulseUs,
         holding: event.holding,
+      },
+    };
+  }
+
+  if (event.kind === 'paper-status') {
+    return {
+      ...state,
+      paper: {
+        state: event.state,
+        mask: event.mask,
+        scale: event.scale,
+        rotation: event.rotation,
+        rms: event.rms,
+        maxError: event.maxError,
+        corners: event.corners,
+      },
+    };
+  }
+
+  if (event.kind === 'paper-corner') {
+    return {
+      ...state,
+      paper: {
+        ...state.paper,
+        state: 'STAGED',
+        corners: {
+          ...state.paper.corners,
+          [event.name]: { x: event.x, y: event.y },
+        },
+      },
+    };
+  }
+
+  if (event.kind === 'paper-fit') {
+    return {
+      ...state,
+      paper: {
+        ...state.paper,
+        state: 'STAGED',
+        scale: event.scale,
+        rotation: event.rotation,
+        rms: event.rms,
+        maxError: event.maxError,
       },
     };
   }

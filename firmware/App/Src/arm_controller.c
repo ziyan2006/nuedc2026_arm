@@ -56,9 +56,7 @@ static bool apply_position_correction(arm_controller_t *controller,
 {
     unsigned int index;
     const bool correction_active =
-        (controller->state == ARM_STATE_MOVING && controller->settling) ||
-        (controller->state == ARM_STATE_READY &&
-         controller->motion_completion != ARM_MOTION_COMPLETION_NONE);
+        controller->state == ARM_STATE_MOVING && controller->settling;
 
     if (!correction_active ||
         !deadline_reached(now_ms, controller->next_position_correction_ms)) {
@@ -251,6 +249,45 @@ arm_result_t arm_controller_goto(arm_controller_t *controller,
     }
     controller->target_deg[0] = solution.shoulder_deg;
     controller->target_deg[1] = solution.elbow_deg;
+    controller->motion_start_ms = now_ms;
+    controller->next_position_correction_ms = now_ms +
+        ARM_POSITION_CORRECTION_PERIOD_MS;
+    controller->position_correction_deg[0] = 0.0f;
+    controller->position_correction_deg[1] = 0.0f;
+    controller->motion_completion = ARM_MOTION_COMPLETION_NONE;
+    controller->settling = false;
+    controller->state = ARM_STATE_MOVING;
+    return ARM_RESULT_OK;
+}
+
+arm_result_t arm_controller_goto_angles(arm_controller_t *controller,
+                                       float shoulder_deg, float elbow_deg,
+                                       uint32_t now_ms)
+{
+    if (controller == NULL || !isfinite(shoulder_deg) || !isfinite(elbow_deg)) {
+        return ARM_RESULT_INVALID_STATE;
+    }
+    if (controller->state == ARM_STATE_MOVING) {
+        return ARM_RESULT_BUSY;
+    }
+    if (controller->state != ARM_STATE_READY) {
+        return ARM_RESULT_NOT_ENABLED;
+    }
+    if (shoulder_deg < ARM_SHOULDER_MIN_DEG ||
+        shoulder_deg > ARM_SHOULDER_MAX_DEG ||
+        elbow_deg < ARM_ELBOW_MIN_DEG || elbow_deg > ARM_ELBOW_MAX_DEG) {
+        return ARM_RESULT_JOINT_LIMIT;
+    }
+    if (controller->motors[0].set_position == NULL ||
+        controller->motors[1].set_position == NULL ||
+        !controller->motors[0].set_position(
+            controller->motors[0].context, (int32_t)lroundf(shoulder_deg * 10.0f)) ||
+        !controller->motors[1].set_position(
+            controller->motors[1].context, (int32_t)lroundf(elbow_deg * 10.0f))) {
+        return enter_fault(controller, ARM_RESULT_MOTOR_IO);
+    }
+    controller->target_deg[0] = shoulder_deg;
+    controller->target_deg[1] = elbow_deg;
     controller->motion_start_ms = now_ms;
     controller->next_position_correction_ms = now_ms +
         ARM_POSITION_CORRECTION_PERIOD_MS;

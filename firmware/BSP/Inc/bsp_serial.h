@@ -19,6 +19,5 @@ bool bsp_motor_take_frame(bsp_motor_t motor, uint8_t *frame,
                           size_t capacity, size_t *length);
 void bsp_serial_usart1_irq(void);
 void bsp_serial_usart2_irq(void);
-void bsp_serial_usart3_irq(void);
 
 #endif

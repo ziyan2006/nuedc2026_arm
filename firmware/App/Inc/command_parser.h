@@ -33,6 +33,12 @@ typedef enum {
     ARM_COMMAND_WRIST_ANGLE,
     ARM_COMMAND_WRIST_CENTER,
     ARM_COMMAND_WRIST_STATUS,
+    ARM_COMMAND_PAPER_CALIBRATION_START,
+    ARM_COMMAND_PAPER_CAPTURE,
+    ARM_COMMAND_PAPER_CALIBRATION_STATUS,
+    ARM_COMMAND_PAPER_CALIBRATION_SAVE,
+    ARM_COMMAND_PAPER_CALIBRATION_CLEAR,
+    ARM_COMMAND_PAPER_GOTO,
     ARM_COMMAND_HELP
 } arm_command_type_t;
 
@@ -48,6 +54,13 @@ typedef enum {
     ARM_COMMAND_PID_POSITION_KI
 } arm_command_pid_field_t;
 
+typedef enum {
+    ARM_COMMAND_PAPER_CORNER_LB = 0,
+    ARM_COMMAND_PAPER_CORNER_RB,
+    ARM_COMMAND_PAPER_CORNER_RT,
+    ARM_COMMAND_PAPER_CORNER_LT
+} arm_command_paper_corner_t;
+
 typedef struct {
     arm_command_type_t type;
     float x_mm;
@@ -57,6 +70,7 @@ typedef struct {
     uint8_t pid_value;
     float lift_height_mm;
     float wrist_angle_deg;
+    arm_command_paper_corner_t paper_corner;
 } arm_command_t;
 
 bool command_parse(const char *line, arm_command_t *command);

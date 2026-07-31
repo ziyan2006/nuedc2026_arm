@@ -5,18 +5,21 @@
 
 #include "arm_config.h"
 #include "arm_controller.h"
+#include "arm_kinematics.h"
 #include "bsp_arm_calibration_storage.h"
 #include "bsp_can.h"
 #include "bsp_lift_stepper.h"
 #include "bsp_magnet.h"
 #include "bsp_serial.h"
 #include "bsp_time.h"
+#include "bsp_vision_uart.h"
 #include "bsp_wrist_servo.h"
 #include "dual_motor_smoke_test.h"
 #include "command_parser.h"
 #include "f32c_protocol.h"
 #include "lift_controller.h"
 #include "ms4005_can_protocol.h"
+#include "paper_runtime.h"
 #include "rmds_protocol.h"
 #include "misc.h"
 #include "stm32f10x.h"
@@ -147,6 +150,15 @@ static float shortest_angle_delta(float target_deg, float current_deg)
     return delta;
 }
 
+static float joint_angle_from_motor(arm_joint_t joint, float mechanical_deg,
+                                    float zero_offset_deg, float direction)
+{
+    return arm_joint_angle_from_mechanical(
+        mechanical_deg, zero_offset_deg, direction,
+        joint == ARM_JOINT_SHOULDER ? ARM_SHOULDER_MIN_DEG : ARM_ELBOW_MIN_DEG,
+        joint == ARM_JOINT_SHOULDER ? ARM_SHOULDER_MAX_DEG : ARM_ELBOW_MAX_DEG);
+}
+
 static const char *calibration_name(arm_calibration_state_t state)
 {
     switch (state) {
@@ -176,6 +188,9 @@ static void apply_calibration_offsets(int16_t shoulder_offset_tenths,
     shoulder_motor.zero_offset_deg = (float)shoulder_offset_tenths / 10.0f;
     elbow_motor.zero_offset_deg = (float)elbow_offset_tenths / 10.0f;
     calibration_state = state;
+    paper_runtime_update_joint_calibration(
+        state != ARM_CALIBRATION_NONE, shoulder_offset_tenths,
+        elbow_offset_tenths);
 }
 
 static bool capture_temporary_calibration(uint32_t now_ms)
@@ -1070,6 +1085,10 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
     char elbow[20];
     char response[RESPONSE_MAX];
 
+    if (paper_runtime_handle_command(command, now_ms)) {
+        return;
+    }
+
     switch (command->type) {
     case ARM_COMMAND_ENABLE:
         if (calibration_state == ARM_CALIBRATION_NONE) {
@@ -1080,10 +1099,12 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
         }
         break;
     case ARM_COMMAND_DISABLE:
+        paper_runtime_abort(now_ms);
         lift_controller_abort(&lift_controller, now_ms);
         report_result(arm_controller_disable(&controller), "OK DISABLED\r\n");
         break;
     case ARM_COMMAND_STOP:
+        paper_runtime_abort(now_ms);
         lift_controller_abort(&lift_controller, now_ms);
         report_result(arm_controller_stop(&controller), "OK STOPPED\r\n");
         break;
@@ -1311,7 +1332,9 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
                      "LIFT REFERENCE TOP | LIFT GO TOP|BOTTOM | "
                      "LIFT UP|DOWN|HOME|STOP|STATUS | "
                      "LIFT HEIGHT MM | MAGNET ON|OFF|STATUS | "
-                     "WRIST ANGLE DEG | WRIST CENTER | WRIST STATUS | HELP\r\n");
+                     "WRIST ANGLE DEG | WRIST CENTER | WRIST STATUS | "
+                     "PAPER CALIBRATION START|STATUS|SAVE|CLEAR | "
+                     "PAPER CAPTURE LB|RB|RT|LT | PAPER GOTO X Y | HELP\r\n");
         break;
     default:
         bsp_pc_write("ERR INVALID_COMMAND\r\n");
@@ -1364,8 +1387,9 @@ static void handle_f32c_motor_frames(f32c_motor_context_t *motor,
                             motor->mechanical_angle_ms = now_ms;
                             motor->mechanical_angle_valid = true;
                             if (calibration_state != ARM_CALIBRATION_NONE) {
-                                const float joint_angle_deg = motor->direction * shortest_angle_delta(
-                                    motor->mechanical_angle_deg, motor->zero_offset_deg);
+                                const float joint_angle_deg = joint_angle_from_motor(
+                                    joint, motor->mechanical_angle_deg,
+                                    motor->zero_offset_deg, motor->direction);
                                 arm_controller_on_angle(&controller, joint, joint_angle_deg, now_ms);
                             }
                         }
@@ -1400,8 +1424,9 @@ static void handle_rmds_motor_frames(rmds_motor_context_t *motor,
             motor->total_angle_valid = true;
             motor->mechanical_angle_valid = true;
             if (calibration_state != ARM_CALIBRATION_NONE) {
-                const float joint_angle_deg = motor->direction * shortest_angle_delta(
-                    motor->mechanical_angle_deg, motor->zero_offset_deg);
+                const float joint_angle_deg = joint_angle_from_motor(
+                    joint, motor->mechanical_angle_deg,
+                    motor->zero_offset_deg, motor->direction);
                 arm_controller_on_angle(&controller, joint, joint_angle_deg, now_ms);
             }
         }
@@ -1412,8 +1437,9 @@ static void handle_rmds_motor_frames(rmds_motor_context_t *motor,
             motor->mechanical_angle_ms = now_ms;
             motor->mechanical_angle_valid = true;
             if (calibration_state != ARM_CALIBRATION_NONE) {
-                const float joint_angle_deg = motor->direction * shortest_angle_delta(
-                    motor->mechanical_angle_deg, motor->zero_offset_deg);
+                const float joint_angle_deg = joint_angle_from_motor(
+                    joint, motor->mechanical_angle_deg,
+                    motor->zero_offset_deg, motor->direction);
                 arm_controller_on_angle(&controller, joint, joint_angle_deg, now_ms);
             }
         }
@@ -1502,6 +1528,7 @@ int main(void)
     NVIC_PriorityGroupConfig(NVIC_PriorityGroup_2);
     bsp_time_init();
     bsp_serial_init();
+    bsp_vision_uart_init();
     bsp_can_init();
     bsp_lift_stepper_init();
     bsp_magnet_init();
@@ -1511,11 +1538,16 @@ int main(void)
                         make_ms4005_motor_port(&elbow_motor), bsp_time_now_ms());
     lift_controller_init(&lift_controller, bsp_time_now_ms(),
                          LIFT_STEPPER_LIMITS_ENABLED != 0u);
+    paper_runtime_init(&controller, &lift_controller,
+                       calibration_state != ARM_CALIBRATION_NONE,
+                       (int16_t)lroundf(shoulder_motor.zero_offset_deg * 10.0f),
+                       (int16_t)lroundf(elbow_motor.zero_offset_deg * 10.0f));
     bsp_pc_write("ARM READY DISABLED\r\n");
 
     for (;;) {
         now_ms = bsp_time_now_ms();
         handle_pc_lines(now_ms);
+        paper_runtime_handle_vision(now_ms);
         handle_rmds_motor_frames(&shoulder_motor, ARM_JOINT_SHOULDER, now_ms);
         handle_ms4005_motor_frames(&elbow_motor, ARM_JOINT_ELBOW, now_ms);
         before = arm_controller_state(&controller);
@@ -1527,6 +1559,7 @@ int main(void)
         bsp_lift_stepper_set_motion(lift_controller.output_enabled,
                                     lift_controller.motion == LIFT_MOTION_UP,
                                     lift_controller.pulse_rate_hz);
+        paper_runtime_tick(now_ms);
         if (lift_was_active && !lift_controller.output_enabled) {
             write_lift_status();
         }

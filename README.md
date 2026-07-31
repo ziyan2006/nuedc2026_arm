@@ -1,6 +1,6 @@
 # STM32F103 二自由度机械臂控制系统
 
-本项目以 `STM32F103C8T6` 为控制器，驱动肩部 RMD-S-5005 RS485 电机和肘部 MS4005 V3 CAN 电机组成二维平面机械臂，并提供 Windows 本地网页控制台。系统支持末端坐标运动、零位标定、PD42S1 步进升降、末端电磁铁和 270°腕部舵机控制。
+本项目以 `STM32F103C8T6` 为控制器，驱动肩部 RMD-S-5005 RS485 电机和肘部 MS4005 V3 CAN 电机组成二维平面机械臂，并提供 Windows 本地网页控制台。系统支持末端坐标运动、零位标定、PD42S1 步进升降、末端电磁铁、270°腕部舵机、A4 纸四点坐标标定，以及 MaixCAM2 自动抓取放置任务。
 
 可直接在浏览器离线打开的操作手册：[`README.html`](README.html)。
 
@@ -16,20 +16,22 @@
 - 整体升降：PD42S1 TTL 光耦版使用 `PA0` 脉冲、`PA1` 方向、`PA4` 使能；当前无机械限位时采用“人工最高点确认 + 顶/底两档软行程”。
 - 末端电磁铁：`PB5` 输出 MOSFET 驱动信号；高电平吸附、低电平释放；上电默认释放。
 - 腕部舵机：`PA8 / TIM1_CH1` 输出 `50 Hz` PWM，支持 `0°～270°` 位置控制；上电自动回到 `135°` 中位并持续保持。
+- A4 纸四点标定：网页引导按 `LB → RB → RT → LT` 记录四角，STM32 使用最小二乘相似变换拟合纸面坐标，并将结果保存到独立 Flash 页。
+- MaixCAM2 下位机接口：`PB10/PB11 / USART3` 提供 `115200 8N1` 视觉任务通道，支持 CRC16、任务序号幂等、状态回传和自动抓取放置。
 - Windows 网页控制台：使用 Chrome/Edge Web Serial，通过 `start_ui.bat` 一键启动。
 
 ## 版本状态与下一步
 
-当前分支已完成**RMD-S-5005 RS485 肩部 + MS4005 V3 CAN 肘部 + PD42S1 步进升降 + 电磁铁 + 270°腕部舵机**的软件适配。腕部舵机使用 PA8 硬件 PWM，上电自动回中；首次接线必须空载并确认机械结构不会在回中过程中发生干涉。
+当前分支已完成以下正式适配：
 
-下列升级已完成接口规划，但**尚未写入当前固件、尚未烧录、尚未实机验证**：
+- 肩部 `RMD-S-5005 RS485` 与肘部 `MS4005 V3 CAN`；
+- PD42S1 步进升降的顶部参考、顶/底两档软行程和端点互锁；
+- `PB5` 电磁铁与 `PA8` 腕部 270°位置舵机；
+- 关节零位临时标定、Flash 保存和上电恢复；
+- A4 纸四点标定、Flash 持久化、纸面坐标移动和网页轮廓显示；
+- MaixCAM2 专用 USART3 协议与自动抓取放置状态机。
 
-| 规划项 | 预留引脚 / 外设 | 当前状态 | 实施前提 |
-| --- | --- | --- | --- |
-| 升降闭环步进 | `PA0` / TIM2_CH1 脉冲、`PA1` 方向、`PA4` 使能、`PA5` 下限位、`PA6` 上限位 | 固件和网页已实现；待丝杆、限位和实机验收 | 确定丝杆导程、传动比、有效行程后，标定脉冲/mm |
-| 腕部 270°舵机 | `PA8` / TIM1_CH1 | 固件和网页已实现；待空载实机验收 | 使用独立 5～6 V 电源并与 STM32 共地 |
-
-扩展板应保留腕部 CAN 接口。步进接口已由本分支固件使用；未接好两只 NC 限位前不得进行实机运动测试。
+仍需实机完成：A4 四角与中心误差验收、腕部相对旋转误差验收、连续 20 次抓取放置测试，以及 UART 线束抗干扰验证。
 
 ## 系统参数
 
@@ -47,6 +49,8 @@
 | 末端电磁铁 | `PB5` 高电平吸附，需外接 MOSFET/继电器驱动 |
 | 腕部舵机 | `PA8 / TIM1_CH1`，`50 Hz`，`500～2500 μs` 映射 `0°～270°` |
 | 当前推荐主机连接 | USB-TTL / CH340，经 `PA9/PA10`，`115200 8N1` |
+| MaixCAM2 任务接口 | `PB10/PB11 / USART3`，`115200 8N1`，3.3 V TTL，CRC16-CCITT-FALSE |
+| A4 标定 Flash 页 | `0x0800F400`；关节零位页 `0x0800F800`；升降页 `0x0800FC00` |
 
 ## 坐标与工作空间
 
@@ -68,14 +72,15 @@
 | 肩部电机 TX | `PA2` / USART2_TX | XY-485 `RXD` | XY-485 `A` 接 RMD `485A` |
 | 肩部电机 RX | `PA3` / USART2_RX | XY-485 `TXD` | XY-485 `B` 接 RMD `485B` |
 | 肘部电机 CAN | `PA12` / CAN_TX、`PA11` / CAN_RX | SN65HVD230 TXD/RXD | CAN 1 Mbps，电机 ID=1 |
+| MaixCAM2 TX | `PB10` / USART3_TX | MaixCAM2 UART RX | 3.3 V TTL，`115200 8N1` |
+| MaixCAM2 RX | `PB11` / USART3_RX | MaixCAM2 UART TX | 3.3 V TTL，`115200 8N1` |
 | 步进脉冲 | `PA0` / TIM2_CH1 | PD42S1 `STP` | 1 kHz、20 µs 低有效脉冲 |
 | 步进方向 | `PA1` | PD42S1 `DIR` | 当前约定高电平为上行；若实物方向相反，调整固件常量 |
 | 步进使能 | `PA4` | PD42S1 `EN` | 低电平使能，运动停止后失能 |
-| 步进限位 | `PA5` / `PA6` | 下 / 上 NC 限位开关 | MCU 下拉输入；低电平视为触发或断线，立即停止 |
+| 步进限位预留 | `PA5` / `PA6` | 下 / 上 NC 限位开关 | 当前固件默认禁用；启用后低电平视为触发或断线 |
 | 末端电磁铁 | `PB5` | MOSFET / 继电器驱动输入 | 高电平吸附，默认低电平 |
 | 腕部舵机 PWM | `PA8` / TIM1_CH1 | 270°位置舵机信号线 | 上电输出 `1500 μs`，自动回到 `135°` |
 | 预留 I²C | `PB6` / `PB7` | 视觉模块 I²C SCL / SDA | 当前未被固件占用 |
-| 预留腕部 CAN | `PA12` / `PA11` | CAN 收发器 TXD/RXD | `PA12` 为 CAN_TX，`PA11` 为 CAN_RX；仅升级后使用 |
 
 肩部 RMD 与肘部 MS4005 的地址均为 `1`，因位于不同总线不会冲突。肩部必须经过 XY-485，不能将 RMD 的 `485A/485B` 直接接到 STM32；肘部必须经过 SN65HVD230，不能将 CANH/CANL 直接接到 STM32。两只收发器的逻辑侧均按 **3.3 V** 连接。
 
@@ -96,12 +101,12 @@ RMD 资料采用 RS485 V1.62 帧格式：`0x3E | CMD | ID | DATA_LENGTH | HEADER
 
 PD42S1 的 TTL 光耦版按**共阳、低有效**接线：`COM → 3.3 V`，`PA0 → STEP`，`PA1 → DIR`，`PA4 → EN`，并将驱动器 `GND` 与 MCU 公共地相连。当前无外接限位，`PA5/PA6` 未启用。丝杆导程 `4 mm`、行程 `50 mm`、16 细分时，全行程为 `40000` 脉冲（`800 pulses/mm`）；自动范围为 `4000～40000` 脉冲，其中 `4000` 脉冲为距物理最低端 `5 mm` 的安全余量。固件采用起止 `1 kHz`、中段 `8 kHz`、`750 ms` 线性加减速。每次上电后必须在失能状态人工置于最高点并执行 `LIFT REFERENCE TOP`；端点互锁后，最高点只能执行 `LIFT GO BOTTOM`，安全最低点只能执行 `LIFT GO TOP`。任何 `STOP` / `DISABLE` 会清除该参考。
 
-MS4005 腕部电机应通过 `SN65HVD230` 或同等 **3.3 V CAN 收发器**接入：`PA12 → TXD/D`、`PA11 ← RXD/R`、收发器 `CANH/CANL → 电机 H/L`。CAN 信号需要公共地，并且整条总线只在两端保留两个 `120 Ω` 终端电阻；先确认电机端是否已经内置终端。当前固件没有 CAN 初始化、腕部协议、位置控制或网页腕部界面。
+肘部 MS4005 V3 通过 `SN65HVD230` 接入：`PA12 → TXD/D`、`PA11 ← RXD/R`、收发器 `CANH/CANL → 电机 H/L`。CAN 信号需要公共地，并且整条总线只在两端保留两个 `120 Ω` 终端电阻。`PB10/PB11` 已从旧肘部 TTL 串口释放，当前专用于 MaixCAM2 视觉任务 UART。
 
 ### 电源与电磁铁驱动
 
 - 电机使用独立 `8～15 V` 电源链路；不得由 STM32 的 `5 V` 或 `3.3 V` 引脚供电。
-- STM32、USB-TTL、肩部电机、肘部电机、舵机/步进驱动电源、电磁铁电源及后续 CAN 收发器必须共地。
+- STM32、USB-TTL、肩部电机、肘部电机、舵机/步进驱动、电磁铁、MaixCAM2 和 CAN/RS485 收发器必须共地。
 - 电磁铁线圈**不得直接接 `PB5`**。推荐低边 N-MOSFET：`PB5 → 100 Ω → Gate`、Gate 对地 `10 kΩ` 下拉、线圈并反向续流二极管。
 - 大电流回路应在电源附近闭合，避免电机或线圈电流经过 MCU/串口地线。
 
@@ -249,9 +254,55 @@ tools\arm_debug.ps1 -Events -After 0
 | `ERR MOTOR_IO` | 电机命令发送或控制链路失败。检查供电、串口连接和电机状态。 |
 | `ERR PID_UNSUPPORTED` | 当前 RMD-S-5005 与 MS4005 V3 不支持通过本系统网页或文本命令调 PID。 |
 | `ERR LIFT_INVALID_HEIGHT` | `LIFT HEIGHT` 参数不是非负有限数字。 |
-| `ERR LIFT_NOT_HOMED` | 尚未触发下限完成回零，禁止上行。先发送 `LIFT HOME`。 |
-| `ERR LIFT_LIMIT_ACTIVE` / `ERR LIFT_LIMIT_FAULT` | 目标方向的限位已触发，或上下限同时为低。检查 NC 限位、线束和公共地。 |
+| `ERR LIFT_REFERENCE_REQUIRED` | 尚未确认人工最高点参考；失能后将机构放到最高点，再执行 `LIFT REFERENCE TOP`。 |
+| `ERR LIFT_ENDPOINT_REQUIRED` / `ERR LIFT_AUTO_TARGET_REQUIRED` | 当前不在已知顶/底端点，或试图绕过两档自动互锁；重新建立顶部参考。 |
+| `ERR LIFT_LIMIT_ACTIVE` / `ERR LIFT_LIMIT_FAULT` | 仅在启用机械限位后出现：目标方向限位已触发，或上下限状态冲突。 |
 | `ERR INVALID_COMMAND` | 命令语法不符合本协议。 |
+
+## A4 纸坐标标定与 MaixCAM2
+
+### 网页四点标定
+
+1. 完成有效关节零位标定；
+2. 保持机械臂失能，确认人工转动两关节时网页姿态实时更新；
+3. 点击「开始四点标定」；
+4. 手动将末端依次对准横放 A4 纸的 `LB → RB → RT → LT`，每到一点点击「记录当前点」；
+5. 检查 `scale`、旋转角、RMS 和最大残差；
+6. 点击「保存到 Flash」；
+7. 使能机械臂，并在升降位于顶部、电磁铁关闭时验证中心与四角。
+
+保存条件：`scale=0.90～1.10`、RMS 不超过 `3 mm`、最大残差不超过 `5 mm`。重新标定关节零位或修改连杆长度后，A4 标定会变为 `STALE`，必须重新采集。
+
+### PAPER 主机命令
+
+```text
+PAPER CALIBRATION START
+PAPER CAPTURE LB
+PAPER CAPTURE RB
+PAPER CAPTURE RT
+PAPER CAPTURE LT
+PAPER CALIBRATION STATUS
+PAPER CALIBRATION SAVE
+PAPER CALIBRATION CLEAR
+PAPER GOTO <X_MM> <Y_MM>
+```
+
+### MaixCAM2 专用 UART
+
+```text
+STM32 PB10 / USART3_TX → MaixCAM2 RX
+STM32 PB11 / USART3_RX ← MaixCAM2 TX
+STM32 GND              ↔ MaixCAM2 GND
+115200 8N1，3.3 V TTL
+```
+
+任务帧：
+
+```text
+$TASK,<SEQ>,<SX>,<SY>,<TX>,<TY>,<ROT>*<CRC16>\r\n
+```
+
+完整帧格式、CRC16 参考代码、状态机、错误码和幂等规则见 [`docs/maixcam2-arm-protocol.md`](docs/maixcam2-arm-protocol.md)。
 
 ## 首次启机与零位标定
 
@@ -283,14 +334,15 @@ tools\arm_debug.ps1 -Events -After 0
 
 | 路径 | 内容 |
 | --- | --- |
-| `firmware/App` | 运动学、控制状态机、命令解析、PID、升降与持久化逻辑 |
-| `firmware/BSP` | USART、CAN、RS485 电机、步进脉冲/限位、电磁铁与腕部舵机硬件 BSP |
+| `firmware/App` | 运动学、控制状态机、命令解析、纸面标定、Maix 协议、自动抓取、升降与持久化逻辑 |
+| `firmware/BSP` | USART、CAN、RS485 电机、MaixCAM2 UART、Flash、步进、电磁铁与腕部舵机硬件 BSP |
 | `firmware/Core` | `main`、中断和 STM32 启动文件 |
 | `web` | Web Serial / Web Bluetooth 控制台、工作空间绘制和本机调试桥客户端 |
 | `tools` | 构建、烧录、测试和网页服务脚本 |
 | `tests` | C 主机单元测试和网页测试 |
 | `docs/expansion-board-pinout.md` | 扩展板引脚、连接器和布线建议 |
 | `docs/bringup-checklist.md` | 实机上电与验收检查清单 |
+| `docs/maixcam2-arm-protocol.md` | MaixCAM2 UART 帧、CRC16、状态机和联调约定 |
 
 ## 电机资料
 

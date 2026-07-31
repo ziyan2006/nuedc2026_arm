@@ -77,6 +77,9 @@ arm_result_t arm_controller_disable(arm_controller_t *controller);
 arm_result_t arm_controller_stop(arm_controller_t *controller);
 arm_result_t arm_controller_goto(arm_controller_t *controller,
                                  float x_mm, float y_mm, uint32_t now_ms);
+arm_result_t arm_controller_goto_angles(arm_controller_t *controller,
+                                       float shoulder_deg, float elbow_deg,
+                                       uint32_t now_ms);
 arm_result_t arm_controller_zero_prepare(arm_controller_t *controller, uint32_t now_ms);
 arm_result_t arm_controller_zero_confirm(arm_controller_t *controller, uint32_t now_ms);
 void arm_controller_on_angle(arm_controller_t *controller, arm_joint_t joint,

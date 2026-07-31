@@ -129,6 +129,59 @@ export function parseFirmwareLine(line) {
     }
   }
 
+  if (tokens[0] === 'PAPER' && tokens[1] === 'STATUS') {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
+    const number = (name) => Number(values[name]);
+    const numericValues = [
+      'MASK', 'SCALE', 'ROTATION', 'RMS', 'MAX_ERROR',
+      'LB_X', 'LB_Y', 'RB_X', 'RB_Y', 'RT_X', 'RT_Y', 'LT_X', 'LT_Y',
+    ].map(number);
+    if (values.STATE && numericValues.every(Number.isFinite)) {
+      return {
+        kind: 'paper-status',
+        state: values.STATE,
+        mask: number('MASK'),
+        scale: number('SCALE'),
+        rotation: number('ROTATION'),
+        rms: number('RMS'),
+        maxError: number('MAX_ERROR'),
+        corners: {
+          LB: { x: number('LB_X'), y: number('LB_Y') },
+          RB: { x: number('RB_X'), y: number('RB_Y') },
+          RT: { x: number('RT_X'), y: number('RT_Y') },
+          LT: { x: number('LT_X'), y: number('LT_Y') },
+        },
+      };
+    }
+  }
+
+  if (tokens[0] === 'PAPER' && tokens[1] === 'CORNER') {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
+    const x = Number(values.ARM_X);
+    const y = Number(values.ARM_Y);
+    if (['LB', 'RB', 'RT', 'LT'].includes(values.NAME)
+        && Number.isFinite(x) && Number.isFinite(y)) {
+      return { kind: 'paper-corner', name: values.NAME, x, y };
+    }
+  }
+
+  if (tokens[0] === 'PAPER' && tokens[1] === 'FIT') {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
+    const scale = Number(values.SCALE);
+    const rotation = Number(values.ROTATION);
+    const rms = Number(values.RMS);
+    const maxError = Number(values.MAX_ERROR);
+    if ([scale, rotation, rms, maxError].every(Number.isFinite)) {
+      return { kind: 'paper-fit', scale, rotation, rms, maxError };
+    }
+  }
+
   if (tokens[0] === 'MOTOR' && tokens[1] === 'STATUS') {
     const values = Object.fromEntries(
       tokens.slice(2).map((token) => token.split('=', 2)),

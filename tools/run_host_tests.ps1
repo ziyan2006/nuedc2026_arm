@@ -78,6 +78,34 @@ $targets = @(
             'firmware\App\Src\arm_kinematics.c'
         )
     }
+    @{
+        Name = 'paper_calibration'
+        Sources = @(
+            'tests\host\test_paper_calibration.c'
+            'firmware\App\Src\paper_calibration.c'
+        )
+    }
+    @{
+        Name = 'maix_protocol'
+        Sources = @(
+            'tests\host\test_maix_protocol.c'
+            'firmware\App\Src\maix_protocol.c'
+        )
+    }
+    @{
+        Name = 'paper_calibration_persistence'
+        Sources = @(
+            'tests\host\test_paper_calibration_persistence.c'
+            'firmware\App\Src\paper_calibration_persistence.c'
+        )
+    }
+    @{
+        Name = 'paper_runtime_errors'
+        Sources = @(
+            'tests\host\test_paper_runtime_errors.c'
+            'firmware\App\Src\paper_runtime_errors.c'
+        )
+    }
 )
 
 if (-not (Test-Path -LiteralPath $vsDevCmd -PathType Leaf)) {

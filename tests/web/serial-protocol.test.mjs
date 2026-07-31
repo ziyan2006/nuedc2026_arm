@@ -157,3 +157,38 @@ test('wrist status exposes command angle and pulse width', () => {
     },
   );
 });
+
+
+test('paper calibration status exposes fit metrics and four arm corners', () => {
+  assert.deepEqual(
+    parseFirmwareLine(
+      'PAPER STATUS STATE=SAVED MASK=15 SCALE=1.0 ROTATION=12.3 RMS=1.2 MAX_ERROR=2.4 LB_X=10.0 LB_Y=20.0 RB_X=300.0 RB_Y=80.0 RT_X=260.0 RT_Y=285.0 LT_X=-30.0 LT_Y=225.0',
+    ),
+    {
+      kind: 'paper-status',
+      state: 'SAVED',
+      mask: 15,
+      scale: 1,
+      rotation: 12.3,
+      rms: 1.2,
+      maxError: 2.4,
+      corners: {
+        LB: { x: 10, y: 20 },
+        RB: { x: 300, y: 80 },
+        RT: { x: 260, y: 285 },
+        LT: { x: -30, y: 225 },
+      },
+    },
+  );
+});
+
+test('paper corner and fit replies remain distinct', () => {
+  assert.deepEqual(
+    parseFirmwareLine('PAPER CORNER NAME=RT ARM_X=123.4 ARM_Y=210.5'),
+    { kind: 'paper-corner', name: 'RT', x: 123.4, y: 210.5 },
+  );
+  assert.deepEqual(
+    parseFirmwareLine('PAPER FIT SCALE=1.0 ROTATION=-5.0 RMS=0.8 MAX_ERROR=1.4'),
+    { kind: 'paper-fit', scale: 1, rotation: -5, rms: 0.8, maxError: 1.4 },
+  );
+});

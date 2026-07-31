@@ -125,6 +125,14 @@ export class WorkspaceView {
       opacity: 0.85,
       'pointer-events': 'none',
     });
+    this.paperOutline = this.make('path', {
+      fill: '#2f80ed12',
+      stroke: '#2f80ed',
+      'stroke-width': 2.2,
+      'stroke-dasharray': '10 6',
+      opacity: 0.95,
+      'pointer-events': 'none',
+    });
     this.actualA = this.make('line', {
       stroke: '#f0a23b',
       'stroke-width': 12,
@@ -163,6 +171,7 @@ export class WorkspaceView {
     });
     this.hideActual();
     this.clearPreview();
+    this.clearPaperOutline();
   }
 
   hideActual() {
@@ -274,6 +283,26 @@ export class WorkspaceView {
     line.setAttribute('y1', start.y);
     line.setAttribute('x2', end.x);
     line.setAttribute('y2', end.y);
+  }
+
+  renderPaperOutline(corners) {
+    const ordered = ['LB', 'RB', 'RT', 'LT']
+      .map((name) => corners?.[name])
+      .filter((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y));
+    if (ordered.length !== 4) {
+      this.clearPaperOutline();
+      return;
+    }
+    this.paperOutline.setAttribute(
+      'd',
+      `${pathForPoints([...ordered, ordered[0]], this.viewport)} Z`,
+    );
+    this.paperOutline.removeAttribute('hidden');
+  }
+
+  clearPaperOutline() {
+    this.paperOutline.setAttribute('hidden', '');
+    this.paperOutline.removeAttribute('d');
   }
 
   renderActual(j1, j2) {

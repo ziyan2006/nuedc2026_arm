@@ -53,6 +53,16 @@ const requiredIds = [
   'commandInput',
   'clearLogButton',
   'serialLog',
+  'paperStartButton',
+  'paperCaptureButton',
+  'paperSaveButton',
+  'paperClearButton',
+  'paperCornerLabel',
+  'paperStatus',
+  'paperMetrics',
+  'paperCorners',
+  'paperVerifyPoint',
+  'paperVerifyButton',
 ];
 
 test('page contains every application binding and safety wording', async () => {
@@ -66,6 +76,8 @@ test('page contains every application binding and safety wording', async () => {
   assert.match(html, /保存标定结果/);
   assert.match(html, /RMD-S-5005 · RS485/);
   assert.match(html, /MS4005 V3 · CAN/);
+  assert.match(html, /A4 纸坐标标定/);
+  assert.match(html, /LB → RB → RT → LT/);
   assert.match(html, /rel=["']icon["'][^>]*href=["']data:,["']/);
   assert.doesNotMatch(html, /id=["']pid/i);
   assert.match(html, /type="module" src="\.\/app\.mjs"/);
@@ -94,7 +106,8 @@ test('application source includes all safety commands and lifecycle hooks', asyn
   for (const marker of [
     'ENABLE', 'DISABLE', 'STOP', 'STATUS', 'ZERO TEMPORARY', 'ZERO SAVE',
     'LIFT REFERENCE TOP', 'LIFT GO TOP', 'LIFT GO BOTTOM', 'LIFT STOP',
-    'MAGNET ON', 'MAGNET OFF', 'MAGNET STATUS', 'window.confirm',
+    'MAGNET ON', 'MAGNET OFF', 'MAGNET STATUS', 'PAPER CALIBRATION START',
+    'PAPER CALIBRATION SAVE', 'PAPER CALIBRATION CLEAR', 'PAPER CAPTURE', 'PAPER GOTO', 'window.confirm',
     'visibilitychange', 'beforeunload', 'navigator.serial.getPorts', 'navigator.bluetooth',
   ]) {
     assert.ok(source.includes(marker), `missing app marker: ${marker}`);

@@ -38,6 +38,16 @@ const elements = {
   elbowMotorOnline: byId('elbowMotorOnline'),
   elbowMotorAngle: byId('elbowMotorAngle'),
   elbowMotorError: byId('elbowMotorError'),
+  paperStartButton: byId('paperStartButton'),
+  paperCaptureButton: byId('paperCaptureButton'),
+  paperSaveButton: byId('paperSaveButton'),
+  paperClearButton: byId('paperClearButton'),
+  paperCornerLabel: byId('paperCornerLabel'),
+  paperStatus: byId('paperStatus'),
+  paperMetrics: byId('paperMetrics'),
+  paperCorners: byId('paperCorners'),
+  paperVerifyPoint: byId('paperVerifyPoint'),
+  paperVerifyButton: byId('paperVerifyButton'),
   liftReferenceTopButton: byId('liftReferenceTopButton'),
   liftMoveTopButton: byId('liftMoveTopButton'),
   liftMoveBottomButton: byId('liftMoveBottomButton'),
@@ -85,6 +95,15 @@ let disconnecting = false;
 let targetPopoverTarget = null;
 let liftMotionActive = null;
 let connectionKind = null;
+let paperCalibrationActive = false;
+let paperCaptureIndex = 0;
+const paperCornerOrder = ['LB', 'RB', 'RT', 'LT'];
+const paperCornerLabels = {
+  LB: 'LB（左下）',
+  RB: 'RB（右下）',
+  RT: 'RT（右上）',
+  LT: 'LT（左上）',
+};
 const liftCommands = {
   REFERENCE_TOP: 'LIFT REFERENCE TOP',
   GO_TOP: 'LIFT GO TOP',
@@ -236,6 +255,71 @@ function stopLiftMotion() {
   }
 }
 
+function paperCornerCount(mask) {
+  return paperCornerOrder.reduce(
+    (count, _name, index) => count + ((mask & (1 << index)) !== 0 ? 1 : 0),
+    0,
+  );
+}
+
+function paperCornersText() {
+  const values = paperCornerOrder.map((name) => {
+    const point = state.paper.corners[name];
+    return Number.isFinite(point?.x) && Number.isFinite(point?.y)
+      ? `${name}(${point.x.toFixed(1)}, ${point.y.toFixed(1)})`
+      : `${name}(--)`;
+  });
+  return `四角机械臂坐标：${values.join(' · ')}`;
+}
+
+function renderPaperCalibration() {
+  const disabled = state.controllerState === 'DISABLED';
+  const jointCalibrated = ['TEMPORARY', 'SAVED'].includes(state.calibration);
+  const capturedCount = paperCornerCount(state.paper.mask);
+  if (!paperCalibrationActive && state.paper.state === 'STAGED') {
+    paperCalibrationActive = capturedCount < paperCornerOrder.length;
+    paperCaptureIndex = capturedCount;
+  }
+  if (state.paper.state === 'SAVED') {
+    paperCalibrationActive = false;
+    paperCaptureIndex = paperCornerOrder.length;
+  }
+  const nextCorner = paperCornerOrder[Math.min(paperCaptureIndex, 3)];
+  elements.paperStartButton.disabled = !(state.connected && disabled && jointCalibrated);
+  elements.paperCaptureButton.disabled = !(
+    state.connected && disabled && jointCalibrated
+    && paperCalibrationActive && paperCaptureIndex < paperCornerOrder.length
+  );
+  elements.paperSaveButton.disabled = !(
+    state.connected && state.paper.state === 'STAGED'
+    && state.paper.mask === 15 && Number.isFinite(state.paper.rms)
+  );
+  elements.paperClearButton.disabled = !state.connected;
+  elements.paperVerifyPoint.disabled = !(state.connected && state.paper.state === 'SAVED');
+  elements.paperVerifyButton.disabled = !(
+    state.connected && state.paper.state === 'SAVED'
+    && state.controllerState === 'READY'
+  );
+  elements.paperCornerLabel.textContent = paperCaptureIndex >= paperCornerOrder.length
+    ? '四角已记录，请检查拟合结果并保存'
+    : `下一点：${paperCornerLabels[nextCorner]}`;
+  elements.paperCaptureButton.textContent = paperCaptureIndex >= paperCornerOrder.length
+    ? '四角记录完成'
+    : `记录 ${nextCorner}`;
+  elements.paperStatus.dataset.state = state.paper.state;
+  elements.paperStatus.textContent = `纸面标定：${state.paper.state}`;
+  elements.paperMetrics.textContent = Number.isFinite(state.paper.scale)
+    ? `比例 ${state.paper.scale.toFixed(3)} · 旋转 ${state.paper.rotation.toFixed(1)}° · RMS ${state.paper.rms.toFixed(1)} mm · 最大 ${state.paper.maxError.toFixed(1)} mm`
+    : '比例 -- · 旋转 -- · RMS -- · 最大误差 --';
+  elements.paperCorners.textContent = paperCornersText();
+  if (state.paper.mask === 15) {
+    workspaceView.renderPaperOutline(state.paper.corners);
+  }
+  else {
+    workspaceView.clearPaperOutline();
+  }
+}
+
 function render() {
   const permissions = derivePermissions(state);
   const connection = connectionDisplay(state);
@@ -319,6 +403,7 @@ function render() {
     elements.elbowMotorError,
     connection.stale,
   );
+  renderPaperCalibration();
 }
 
 function schedulePoll() {
@@ -368,6 +453,7 @@ async function connect() {
     sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
     sendCommand('MAGNET STATUS', { dedupeKey: 'magnet-status' });
     sendCommand('WRIST STATUS', { dedupeKey: 'wrist-status' });
+    sendCommand('PAPER CALIBRATION STATUS', { dedupeKey: 'paper-status', quiet: true });
   }
   catch (error) {
     if (error.name !== 'NotFoundError') {
@@ -393,6 +479,7 @@ async function connectBluetooth() {
     sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
     sendCommand('MAGNET STATUS', { dedupeKey: 'magnet-status' });
     sendCommand('WRIST STATUS', { dedupeKey: 'wrist-status' });
+    sendCommand('PAPER CALIBRATION STATUS', { dedupeKey: 'paper-status', quiet: true });
   }
   catch (error) {
     if (error.name !== 'NotFoundError') {
@@ -529,6 +616,55 @@ elements.stopButton.addEventListener('click', () => {
   if (sendCommand('STOP', { priority: 'stop' })) setCommandingState('STOPPING', true);
 });
 elements.statusButton.addEventListener('click', () => sendCommand('STATUS', { dedupeKey: 'status' }));
+elements.paperStartButton.addEventListener('click', () => {
+  if (!window.confirm('确认机械臂已失能，且末端可以安全手动拖动？')) return;
+  paperCalibrationActive = true;
+  paperCaptureIndex = 0;
+  setState({
+    ...state,
+    paper: {
+      ...state.paper,
+      state: 'NONE',
+      mask: 0,
+      scale: null,
+      rotation: null,
+      rms: null,
+      maxError: null,
+      corners: { LB: null, RB: null, RT: null, LT: null },
+    },
+  });
+  sendCommand('PAPER CALIBRATION START', { dedupeKey: 'paper-calibration' });
+});
+
+elements.paperCaptureButton.addEventListener('click', () => {
+  const corner = paperCornerOrder[paperCaptureIndex];
+  if (!corner) return;
+  if (sendCommand(`PAPER CAPTURE ${corner}`, { dedupeKey: 'paper-capture' })) {
+    paperCaptureIndex += 1;
+    render();
+  }
+});
+
+elements.paperSaveButton.addEventListener('click', () => {
+  if (!window.confirm('确认四角和拟合误差正确，并保存到 STM32 Flash？')) return;
+  sendCommand('PAPER CALIBRATION SAVE', { dedupeKey: 'paper-calibration' });
+  sendCommand('PAPER CALIBRATION STATUS', { dedupeKey: 'paper-status', quiet: true });
+});
+
+elements.paperClearButton.addEventListener('click', () => {
+  if (!window.confirm('确认清除已保存的 A4 纸坐标标定？')) return;
+  paperCalibrationActive = false;
+  paperCaptureIndex = 0;
+  sendCommand('PAPER CALIBRATION CLEAR', { dedupeKey: 'paper-calibration' });
+  sendCommand('PAPER CALIBRATION STATUS', { dedupeKey: 'paper-status', quiet: true });
+});
+
+elements.paperVerifyButton.addEventListener('click', () => {
+  const [x, y] = elements.paperVerifyPoint.value.split(',').map(Number);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  if (!window.confirm(`确认升降机构位于顶部、电磁铁已关闭，并前往纸面坐标 (${x}, ${y})？`)) return;
+  sendCommand(`PAPER GOTO ${x.toFixed(1)} ${y.toFixed(1)}`, { dedupeKey: 'paper-goto' });
+});
 elements.liftReferenceTopButton.addEventListener('click', () => {
   if (sendCommand(liftCommands.REFERENCE_TOP, { dedupeKey: 'lift-reference' })) {
     sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
@@ -619,6 +755,21 @@ function onSessionLine({ detail }) {
   }
   if (detail.event.kind === 'lift-status' && detail.event.motion === 'STOPPED') {
     liftMotionActive = null;
+  }
+  if (detail.event.kind === 'paper-corner') {
+    paperCaptureIndex = Math.min(
+      paperCornerOrder.indexOf(detail.event.name) + 1,
+      paperCornerOrder.length,
+    );
+  }
+  if (detail.event.kind === 'paper-fit') {
+    paperCalibrationActive = false;
+    sendCommand('PAPER CALIBRATION STATUS', { dedupeKey: 'paper-status', quiet: true });
+  }
+  if (detail.event.kind === 'paper-status') {
+    paperCaptureIndex = paperCornerCount(detail.event.mask);
+    paperCalibrationActive = detail.event.state === 'STAGED'
+      && paperCaptureIndex < paperCornerOrder.length;
   }
   if (detail.event.kind === 'error') {
     nextState = { ...nextState, zeroConfirmUntil: 0, targetValid: false };

@@ -16,6 +16,58 @@ static float radians_to_degrees(float radians)
     return radians * 180.0f / ARM_PI;
 }
 
+static float distance_to_range(float value, float minimum, float maximum)
+{
+    if (value < minimum) {
+        return minimum - value;
+    }
+    if (value > maximum) {
+        return value - maximum;
+    }
+    return 0.0f;
+}
+
+float arm_joint_angle_from_mechanical(float mechanical_deg,
+                                      float zero_offset_deg,
+                                      float direction,
+                                      float minimum_deg,
+                                      float maximum_deg)
+{
+    float delta;
+    float best;
+    float best_distance;
+    float candidate;
+    float candidate_distance;
+
+    if (!isfinite(mechanical_deg) || !isfinite(zero_offset_deg) ||
+        !isfinite(direction) || !isfinite(minimum_deg) ||
+        !isfinite(maximum_deg) || minimum_deg > maximum_deg) {
+        return NAN;
+    }
+    delta = mechanical_deg - zero_offset_deg;
+    while (delta > 180.0f) {
+        delta -= 360.0f;
+    }
+    while (delta < -180.0f) {
+        delta += 360.0f;
+    }
+    best = direction * delta;
+    best_distance = distance_to_range(best, minimum_deg, maximum_deg);
+
+    candidate = best + 360.0f;
+    candidate_distance = distance_to_range(candidate, minimum_deg, maximum_deg);
+    if (candidate_distance < best_distance) {
+        best = candidate;
+        best_distance = candidate_distance;
+    }
+    candidate = direction * delta - 360.0f;
+    candidate_distance = distance_to_range(candidate, minimum_deg, maximum_deg);
+    if (candidate_distance < best_distance) {
+        best = candidate;
+    }
+    return best;
+}
+
 static bool joint_solution_valid(float shoulder_deg, float elbow_deg)
 {
     return shoulder_deg >= ARM_SHOULDER_MIN_DEG &&
