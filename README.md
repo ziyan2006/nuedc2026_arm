@@ -12,7 +12,7 @@
 - 实时姿态显示：显示肩角 `J1`、肘角 `J2`、末端 `(X,Y)` 和肘部坐标；标定后即使电机失能，人工摆动也会刷新姿态。
 - 安全状态机：默认失能；关节限位、不可达目标、通信反馈超时和运动超时均会拒绝或停止运动。
 - 零位标定与自动恢复：将当前人工摆直姿态的双关节机械角偏置保存到 STM32 Flash；首次保存后，上电读取电机机械角即可恢复姿态，无需重复标定。
-- PID 调参：旧命令语法仍可被解析，但肩部 RMD 与肘部 MS4005 当前统一返回 `ERR PID_UNSUPPORTED`；网页不显示 PID 调参区域。
+- 肩部调参与重力补偿：网页可读取、临时应用和确认保存肩部 RMD PID；默认关闭的外层重力补偿采用限幅、缓斜坡目标角前馈，补偿参数仅保留在 RAM。
 - 整体升降：PD42S1 TTL 光耦版使用 `PA0` 脉冲、`PA1` 方向、`PA4` 使能；当前无机械限位时采用“人工最高点确认 + 顶/底两档软行程”。
 - 末端电磁铁：`PB5` 输出 MOSFET 驱动信号；高电平吸附、低电平释放；上电默认释放。
 - 腕部舵机：`PA8 / TIM1_CH1` 输出 `50 Hz` PWM，支持 `0°～270°` 位置控制；上电自动回到 `135°` 中位并持续保持。
@@ -208,10 +208,13 @@ tools\arm_debug.ps1 -Events -After 0
 | `ZERO SAVE` | `CALIBRATION=TEMPORARY` | 将当前临时零位偏置写入 STM32 Flash，回复 `OK CALIBRATION_SAVED`；以后上电自动恢复。 |
 | `ZERO PREPARE` | `DISABLED` | 保留兼容：打开 10 秒确认窗口，回复 `OK ZERO_PENDING`。 |
 | `ZERO CONFIRM` | `ZERO_PENDING` 且未超时 | 保留兼容：把当前姿态应用为临时标定，回复 `OK CALIBRATION_TEMPORARY`；不再向电机发送置零/清圈命令。 |
-| `PID GET/SET/SAVE ...` | 任意 | 保留旧语法兼容性，当前统一返回 `ERR PID_UNSUPPORTED`。 |
+| `PID GET/SET/SAVE ...` | 任意 | 保留旧 F32C 语法兼容性，当前返回 `ERR PID_UNSUPPORTED`。 |
 | `MOTOR DIAG SHOULDER PID\|ACCEL\|STATUS` | 维护调试 | 分别读取肩部 RMD PID、加速度或运动状态。 |
-| `MOTOR TUNE SHOULDER <ANGLE_KP> <ANGLE_KI> <SPEED_KP> <SPEED_KI> <IQ_KP> <IQ_KI>` | 维护调试 | 使用 `0x31` 仅写入 RMD RAM，断电后恢复电机原值。 |
-| `MOTOR TUNE SAVE SHOULDER <ANGLE_KP> <ANGLE_KI> <SPEED_KP> <SPEED_KI> <IQ_KP> <IQ_KI> CONFIRM` | 明确确认参数正确 | 使用 `0x32` 写入 RMD ROM；当前实机值为 `40 0 20 5 0 0`。写入后应再次读取 PID 核对。 |
+| `MOTOR TUNE SHOULDER <ANGLE_KP> <ANGLE_KI> <SPEED_KP> <SPEED_KI> <IQ_KP> <IQ_KI>` | `DISABLED` | 使用 `0x31` 仅写入 RMD RAM，断电后恢复电机原值。 |
+| `MOTOR TUNE SAVE SHOULDER <ANGLE_KP> <ANGLE_KI> <SPEED_KP> <SPEED_KI> <IQ_KP> <IQ_KI> CONFIRM` | `DISABLED`，且明确确认参数正确 | 使用 `0x32` 写入 RMD ROM；写入后应再次读取 PID 核对。 |
+| `GRAVITY STATUS` | 任意 | 返回当前重力补偿参数、开关和实际已应用的肩部偏置角。 |
+| `GRAVITY SET <K1_DEG> <K2_DEG> <MAX_BIAS_DEG> <RAMP_DEG_PER_S> <SIGN>` | `DISABLED` | 在 RAM 写入补偿模型。`K1/K2` 范围 `-12～12°`，最大偏置 `0～8°`，斜坡 `0～20°/s`，方向只能为 `-1` 或 `1`。 |
+| `GRAVITY ON` / `GRAVITY OFF` | `DISABLED` | 启用或关闭外层肩部重力补偿；切换、使能、失能和故障时都会把已应用偏置归零，以避免突跳。 |
 | `LIFT REFERENCE TOP` | 升降静止 | 将人工放置的最高点记为 `40000` 脉冲，回复 `OK LIFT_REFERENCE_TOP`。 |
 | `LIFT GO TOP` | 已确认最高点参考，且处于安全最低点 | 以梯形加减速升至 `40000` 脉冲，回复 `OK LIFT_MOVING TARGET=TOP`。 |
 | `LIFT GO BOTTOM` | 已确认最高点参考，且处于最高点 | 以梯形加减速降至 `13600` 脉冲（下降 `33 mm`，距物理最低端 `17 mm`），回复 `OK LIFT_MOVING TARGET=BOTTOM`。 |
@@ -239,6 +242,8 @@ tools\arm_debug.ps1 -Events -After 0
 | `OK MOVING X=<...> Y=<...> J1=<...> J2=<...>` | 已接受目标并开始运动；其中关节角是本次规划结果。 |
 | `OK REACHED` | 两关节均进入 `±1°` 容差。 |
 | `WARN SETTLED_WITH_ERROR` | 两关节均在 `±3°` 内持续稳定，但未达到 `±1°`；页面应以实时状态为准。 |
+| `RMD PID ANGLE_KP=... ANGLE_KI=... SPEED_KP=... SPEED_KI=... IQ_KP=... IQ_KI=...` | 肩部 RMD 当前 PID 六项参数。 |
+| `GRAVITY STATUS ENABLED=<0\|1> K1=... K2=... MAX=... RAMP=... SIGN=... BIAS=...` | 肩部外层重力补偿状态；`BIAS` 是目前已按斜坡实际下发到肩部目标的偏置角。 |
 | `OK CALIBRATION_TEMPORARY` / `OK CALIBRATION_SAVED` | 临时标定已应用 / 临时偏置已写入 STM32 Flash。 |
 | `LIFT STATUS MOTION=<UP\|DOWN\|STOPPED> ACTIVE=<0\|1> REFERENCE=<TOP\|NONE> ENDPOINT=<TOP\|BOTTOM\|UNKNOWN> POSITION_STEPS=<N> TARGET_STEPS=<N> RATE_HZ=<N> LOWER_LIMIT=<0\|1> UPPER_LIMIT=<0\|1> HEIGHT_MM=<N\|NA>` | 升降状态。自动模式仅在 `TOP` 与安全最低点 `BOTTOM=13600` 脉冲之间切换；`UNKNOWN` 表示未参考或正在运行。 |
 | `MAGNET STATUS ACTIVE=<0\|1>` | 电磁铁状态；`1` 为 `PB5` 高电平吸附，`0` 为低电平释放。 |
@@ -255,7 +260,9 @@ tools\arm_debug.ps1 -Events -After 0
 | `ERR FEEDBACK_TIMEOUT` | 任一电机连续约 300 ms 没有有效角度反馈；固件会同时失能两个电机。检查电机电源、RS485/CAN 收发器、公共地和线束。 |
 | `ERR MOTION_TIMEOUT` | 目标在 10 s 内未进入允许完成范围；检查负载、PID、机械干涉和目标是否过于接近限位。 |
 | `ERR MOTOR_IO` | 电机命令发送或控制链路失败。检查供电、串口连接和电机状态。 |
-| `ERR PID_UNSUPPORTED` | 当前 RMD-S-5005 与 MS4005 V3 不支持通过本系统网页或文本命令调 PID。 |
+| `ERR PID_UNSUPPORTED` | 旧 F32C `PID GET/SET/SAVE` 语法不适用于当前电机。 |
+| `ERR PID_REQUIRES_DISABLED` / `ERR GRAVITY_REQUIRES_DISABLED` | 为避免运行中突跳，先失能机械臂再修改 PID 或重力补偿。 |
+| `ERR GRAVITY_PARAMETER_RANGE` | 检查 `GRAVITY SET` 的增益、限幅、斜坡和方向范围。 |
 | `ERR LIFT_INVALID_HEIGHT` | `LIFT HEIGHT` 参数不是非负有限数字。 |
 | `ERR LIFT_REFERENCE_REQUIRED` | 尚未确认人工最高点参考；失能后将机构放到最高点，再执行 `LIFT REFERENCE TOP`。 |
 | `ERR LIFT_ENDPOINT_REQUIRED` / `ERR LIFT_AUTO_TARGET_REQUIRED` | 当前不在已知顶/底端点，或试图绕过两档自动互锁；重新建立顶部参考。 |

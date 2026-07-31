@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "arm_kinematics.h"
+#include "gravity_compensation.h"
 
 typedef enum {
     ARM_JOINT_SHOULDER = 0,
@@ -63,8 +64,10 @@ typedef struct {
     uint32_t settle_started_ms;
     uint32_t zero_deadline_ms;
     uint32_t next_feedback_request_ms;
+    uint32_t next_motor_command_ms;
     uint32_t next_position_correction_ms;
     float position_correction_deg[2];
+    arm_gravity_compensation_t gravity_compensation;
     arm_motion_completion_t motion_completion;
     bool settling;
 } arm_controller_t;
@@ -87,6 +90,13 @@ void arm_controller_on_angle(arm_controller_t *controller, arm_joint_t joint,
 void arm_controller_tick(arm_controller_t *controller, uint32_t now_ms);
 arm_state_t arm_controller_state(const arm_controller_t *controller);
 bool arm_controller_pid_tuning_allowed(const arm_controller_t *controller);
+arm_result_t arm_controller_gravity_configure(
+    arm_controller_t *controller, float link1_gain_deg, float link2_gain_deg,
+    float max_bias_deg, float ramp_deg_per_s, int8_t sign);
+arm_result_t arm_controller_gravity_set_enabled(arm_controller_t *controller,
+                                                bool enabled, uint32_t now_ms);
+const arm_gravity_compensation_t *arm_controller_gravity(
+    const arm_controller_t *controller);
 arm_result_t arm_controller_fault(const arm_controller_t *controller);
 arm_motion_completion_t arm_controller_motion_completion(
     const arm_controller_t *controller);

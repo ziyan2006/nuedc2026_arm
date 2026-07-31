@@ -217,6 +217,73 @@ export function parseFirmwareLine(line) {
     }
   }
 
+  if (tokens[0] === 'RMD' && tokens[1] === 'PID') {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
+    const angleKp = Number(values.ANGLE_KP);
+    const angleKi = Number(values.ANGLE_KI);
+    const speedKp = Number(values.SPEED_KP);
+    const speedKi = Number(values.SPEED_KI);
+    const iqKp = Number(values.IQ_KP);
+    const iqKi = Number(values.IQ_KI);
+    if ([angleKp, angleKi, speedKp, speedKi, iqKp, iqKi].every(Number.isFinite)) {
+      return {
+        kind: 'rmd-pid',
+        angleKp,
+        angleKi,
+        speedKp,
+        speedKi,
+        iqKp,
+        iqKi,
+      };
+    }
+  }
+
+  if (tokens[0] === 'ELBOW' && tokens[1] === 'PID') {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
+    const kp = Number(values.KP);
+    const ki = Number(values.KI);
+    const kd = Number(values.KD);
+    if (['POSITION', 'SPEED', 'CURRENT'].includes(values.LOOP)
+      && [kp, ki, kd].every(Number.isFinite)) {
+      return {
+        kind: 'elbow-pid',
+        loop: values.LOOP,
+        kp,
+        ki,
+        kd,
+      };
+    }
+  }
+
+  if (tokens[0] === 'GRAVITY' && tokens[1] === 'STATUS') {
+    const values = Object.fromEntries(
+      tokens.slice(2).map((token) => token.split('=', 2)),
+    );
+    const link1GainDeg = Number(values.K1);
+    const link2GainDeg = Number(values.K2);
+    const maxBiasDeg = Number(values.MAX);
+    const rampDegPerS = Number(values.RAMP);
+    const sign = Number(values.SIGN);
+    const biasDeg = Number(values.BIAS);
+    if ([link1GainDeg, link2GainDeg, maxBiasDeg, rampDegPerS, sign, biasDeg]
+      .every(Number.isFinite) && [-1, 1].includes(sign)) {
+      return {
+        kind: 'gravity-status',
+        enabled: values.ENABLED === '1',
+        link1GainDeg,
+        link2GainDeg,
+        maxBiasDeg,
+        rampDegPerS,
+        sign,
+        biasDeg,
+      };
+    }
+  }
+
   if (tokens[0] === 'OK' && tokens[1] === 'MOVING') {
     return {
       kind: 'moving',

@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #include "arm_controller.h"
+#include "gravity_compensation.h"
 #include "test_common.h"
 
 typedef struct {
@@ -144,14 +145,6 @@ int main(void)
     arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 600u);
     arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 600u);
     arm_controller_tick(&controller, 600u);
-    ASSERT_EQ_INT(ARM_STATE_MOVING, arm_controller_state(&controller));
-    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 1599u);
-    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 1599u);
-    arm_controller_tick(&controller, 1599u);
-    ASSERT_EQ_INT(ARM_STATE_MOVING, arm_controller_state(&controller));
-    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 1600u);
-    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 1600u);
-    arm_controller_tick(&controller, 1600u);
     ASSERT_EQ_INT(ARM_STATE_READY, arm_controller_state(&controller));
     ASSERT_EQ_INT(ARM_MOTION_COMPLETION_SETTLED_WITH_ERROR,
                   arm_controller_motion_completion(&controller));
@@ -169,13 +162,13 @@ int main(void)
     arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 1100u);
     arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 1100u);
     arm_controller_tick(&controller, 1100u);
-    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 2599u);
-    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 2599u);
-    arm_controller_tick(&controller, 2599u);
+    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 1599u);
+    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 1599u);
+    arm_controller_tick(&controller, 1599u);
     ASSERT_EQ_INT(ARM_STATE_MOVING, arm_controller_state(&controller));
-    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 2600u);
-    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 2600u);
-    arm_controller_tick(&controller, 2600u);
+    arm_controller_on_angle(&controller, ARM_JOINT_SHOULDER, 2.9f, 1600u);
+    arm_controller_on_angle(&controller, ARM_JOINT_ELBOW, 90.0f, 1600u);
+    arm_controller_tick(&controller, 1600u);
     ASSERT_EQ_INT(ARM_STATE_READY, arm_controller_state(&controller));
 
     ASSERT_EQ_INT(ARM_RESULT_OK,
@@ -268,8 +261,20 @@ int main(void)
             &correction_controller, ARM_JOINT_ELBOW,
             (float)correction_elbow.last_position_tenths / 10.0f, 320u);
         arm_controller_tick(&correction_controller, 320u);
-        ASSERT_TRUE(correction_shoulder.position_count > 2);
-        ASSERT_TRUE(correction_shoulder.last_position_tenths > initial_command);
+        ASSERT_EQ_INT(2, correction_shoulder.position_count);
+
+        arm_controller_on_angle(
+            &correction_controller, ARM_JOINT_SHOULDER,
+            (float)initial_command / 10.0f - 2.0f, 340u);
+        arm_controller_on_angle(
+            &correction_controller, ARM_JOINT_ELBOW,
+            (float)correction_elbow.last_position_tenths / 10.0f, 340u);
+        arm_controller_tick(&correction_controller, 340u);
+        ASSERT_EQ_INT(2, correction_shoulder.position_count);
+        ASSERT_EQ_INT(initial_command, correction_shoulder.last_position_tenths);
+
+        arm_controller_tick(&correction_controller, 350u);
+        ASSERT_EQ_INT(2, correction_shoulder.position_count);
 
         arm_controller_on_angle(
             &correction_controller, ARM_JOINT_SHOULDER,
@@ -278,6 +283,9 @@ int main(void)
             &correction_controller, ARM_JOINT_ELBOW,
             (float)correction_elbow.last_position_tenths / 10.0f, 420u);
         arm_controller_tick(&correction_controller, 420u);
+        ASSERT_EQ_INT(ARM_STATE_READY,
+                      arm_controller_state(&correction_controller));
+        ASSERT_EQ_INT(2, correction_shoulder.position_count);
         ASSERT_EQ_INT(initial_command, correction_shoulder.last_position_tenths);
     }
     {
@@ -360,6 +368,84 @@ int main(void)
         ASSERT_EQ_INT(ARM_RESULT_BUSY,
                       arm_controller_goto_angles(&exact_controller,
                                                  30.0f, 40.0f, 21u));
+    }
+    {
+        arm_controller_t limit_controller;
+        fake_motor_t limit_shoulder = {0};
+        fake_motor_t limit_elbow = {0};
+
+        arm_controller_init(&limit_controller, make_port(&limit_shoulder),
+                            make_port(&limit_elbow), 0u);
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_enable(&limit_controller, 0u));
+        arm_controller_on_angle(&limit_controller,
+                                ARM_JOINT_SHOULDER, 186.0f, 10u);
+        arm_controller_on_angle(&limit_controller,
+                                ARM_JOINT_ELBOW, 0.0f, 10u);
+        arm_controller_tick(&limit_controller, 10u);
+        ASSERT_EQ_INT(ARM_STATE_FAULT,
+                      arm_controller_state(&limit_controller));
+        ASSERT_EQ_INT(ARM_RESULT_JOINT_LIMIT,
+                      arm_controller_fault(&limit_controller));
+        ASSERT_TRUE(limit_shoulder.disable_count > 0);
+        ASSERT_TRUE(limit_elbow.disable_count > 0);
+    }
+    {
+        arm_controller_t gravity_controller;
+        fake_motor_t gravity_shoulder = {0};
+        fake_motor_t gravity_elbow = {0};
+        const arm_gravity_compensation_t *gravity;
+
+        arm_controller_init(&gravity_controller, make_port(&gravity_shoulder),
+                            make_port(&gravity_elbow), 0u);
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_gravity_configure(&gravity_controller,
+                                                       2.0f, 0.0f, 4.0f,
+                                                       10.0f, -1));
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_gravity_set_enabled(&gravity_controller,
+                                                         true, 0u));
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_enable(&gravity_controller, 0u));
+        ASSERT_EQ_INT(ARM_RESULT_INVALID_STATE,
+                      arm_controller_gravity_configure(&gravity_controller,
+                                                       1.0f, 0.0f, 4.0f,
+                                                       10.0f, -1));
+        arm_controller_on_angle(&gravity_controller,
+                                ARM_JOINT_SHOULDER, 10.0f, 10u);
+        arm_controller_on_angle(&gravity_controller,
+                                ARM_JOINT_ELBOW, 90.0f, 10u);
+        arm_controller_tick(&gravity_controller, 10u);
+        ASSERT_EQ_INT(100, gravity_shoulder.last_position_tenths);
+
+        {
+            const int position_count_before_feedback = gravity_shoulder.position_count;
+
+            arm_controller_tick(&gravity_controller, 110u);
+            ASSERT_EQ_INT(position_count_before_feedback,
+                          gravity_shoulder.position_count);
+        }
+
+        arm_controller_tick(&gravity_controller, 130u);
+        gravity = arm_controller_gravity(&gravity_controller);
+        ASSERT_TRUE(gravity != NULL);
+        ASSERT_NEAR(-1.3f, gravity->applied_bias_deg, 0.01f);
+        ASSERT_EQ_INT(87, gravity_shoulder.last_position_tenths);
+        ASSERT_NEAR(10.0f, gravity_controller.target_deg[ARM_JOINT_SHOULDER],
+                    0.001f);
+
+        arm_forward(20.0f, 90.0f, &point);
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_goto(&gravity_controller, point.x_mm,
+                                          point.y_mm, 120u));
+        ASSERT_EQ_INT(187, gravity_shoulder.last_position_tenths);
+        ASSERT_NEAR(20.0f, gravity_controller.target_deg[ARM_JOINT_SHOULDER],
+                    0.05f);
+
+        ASSERT_EQ_INT(ARM_RESULT_OK,
+                      arm_controller_disable(&gravity_controller));
+        ASSERT_NEAR(0.0f, arm_controller_gravity(&gravity_controller)->applied_bias_deg,
+                    0.001f);
     }
     return 0;
 }

@@ -128,6 +128,85 @@
         </div>
       </section>
 
+      <section class="shoulder-tuning-section">
+        <div class="section-heading">
+          <h2>肩部调参</h2>
+          <span>仅失能时 · RMD-S-5005</span>
+        </div>
+        <p class="warning-copy">PID 和重力补偿均先写入 RAM。确认空载与负载下均稳定后，才可单独将 PID 保存到电机 ROM；重力补偿首版不写 Flash。</p>
+        <div class="tuning-heading">
+          <strong>电机 PID</strong>
+          <button id="shoulderPidReadButton" class="compact" disabled>读取参数</button>
+        </div>
+        <div class="tuning-grid pid-grid">
+          <label>ANGLE KP<input id="shoulderAngleKpInput" type="number" min="0" max="255" step="1" disabled></label>
+          <label>ANGLE KI<input id="shoulderAngleKiInput" type="number" min="0" max="255" step="1" disabled></label>
+          <label>SPEED KP<input id="shoulderSpeedKpInput" type="number" min="0" max="255" step="1" disabled></label>
+          <label>SPEED KI<input id="shoulderSpeedKiInput" type="number" min="0" max="255" step="1" disabled></label>
+          <label>IQ KP<input id="shoulderIqKpInput" type="number" min="0" max="255" step="1" disabled></label>
+          <label>IQ KI<input id="shoulderIqKiInput" type="number" min="0" max="255" step="1" disabled></label>
+        </div>
+        <div class="tuning-actions">
+          <button id="shoulderPidApplyButton" class="primary" disabled>应用 PID（RAM）</button>
+          <button id="shoulderPidSaveButton" class="warning" disabled>保存 PID 到电机</button>
+        </div>
+        <div class="tuning-heading gravity-heading"><strong>肩部重力补偿</strong></div>
+        <div class="tuning-grid gravity-grid">
+          <label>K1（°）<input id="gravityK1Input" type="number" min="-12" max="12" step="0.1" value="0" disabled></label>
+          <label>K2（°）<input id="gravityK2Input" type="number" min="-12" max="12" step="0.1" value="0" disabled></label>
+          <label>最大偏置（°）<input id="gravityMaxInput" type="number" min="0" max="8" step="0.1" value="4" disabled></label>
+          <label>斜坡（°/s）<input id="gravityRampInput" type="number" min="0.1" max="20" step="0.1" value="2" disabled></label>
+          <label>补偿方向<select id="gravitySignInput" disabled><option value="-1">-1</option><option value="1">+1</option></select></label>
+        </div>
+        <div class="tuning-actions">
+          <button id="gravityApplyButton" class="primary" disabled>应用补偿（RAM）</button>
+          <button id="gravityEnableButton" class="success" disabled>启用补偿</button>
+          <button id="gravityDisableButton" disabled>关闭补偿</button>
+        </div>
+        <output id="gravityStatus" class="gravity-status" aria-live="polite">未读取重力补偿状态</output>
+      </section>
+
+      <section class="elbow-tuning-section">
+        <div class="section-heading">
+          <h2>肘部调参</h2>
+          <span>仅失能时 · MS4005 V3</span>
+        </div>
+        <p class="warning-copy">每个环路先单独写入 RAM 并自动读回校验。确认三个环路在完整运动范围内均稳定后，再统一保存到电机 ROM。</p>
+        <div class="tuning-heading">
+          <strong>三环 PID</strong>
+          <button id="elbowPidReadButton" class="compact" disabled>读取全部参数</button>
+        </div>
+        <article class="elbow-loop-card">
+          <div class="elbow-loop-heading"><strong>位置环</strong><span>目标位置跟随</span></div>
+          <div class="tuning-grid elbow-loop-grid">
+            <label>KP<input id="elbowPositionKpInput" type="number" min="0" max="2000" step="1" disabled></label>
+            <label>KI<input id="elbowPositionKiInput" type="number" min="0" max="2000" step="1" disabled></label>
+            <label>KD<input id="elbowPositionKdInput" type="number" min="0" max="2000" step="1" disabled></label>
+          </div>
+          <button id="elbowPositionApplyButton" class="primary elbow-apply-button" disabled>应用位置环（RAM）</button>
+        </article>
+        <article class="elbow-loop-card">
+          <div class="elbow-loop-heading"><strong>速度环</strong><span>运动速度与阻尼</span></div>
+          <div class="tuning-grid elbow-loop-grid">
+            <label>KP<input id="elbowSpeedKpInput" type="number" min="0" max="2000" step="1" disabled></label>
+            <label>KI<input id="elbowSpeedKiInput" type="number" min="0" max="2000" step="1" disabled></label>
+            <label>KD<input id="elbowSpeedKdInput" type="number" min="0" max="2000" step="1" disabled></label>
+          </div>
+          <button id="elbowSpeedApplyButton" class="primary elbow-apply-button" disabled>应用速度环（RAM）</button>
+        </article>
+        <article class="elbow-loop-card elbow-current-card">
+          <div class="elbow-loop-heading"><strong>电流环</strong><span>扭矩与发热风险</span></div>
+          <p class="elbow-current-warning">高增益可能引起剧烈振动、过流或发热。首次调整请空载、小步增加，并准备急停。</p>
+          <div class="tuning-grid elbow-loop-grid">
+            <label>KP<input id="elbowCurrentKpInput" type="number" min="0" max="2000" step="1" disabled></label>
+            <label>KI<input id="elbowCurrentKiInput" type="number" min="0" max="2000" step="1" disabled></label>
+            <label>KD<input id="elbowCurrentKdInput" type="number" min="0" max="2000" step="1" disabled></label>
+          </div>
+          <button id="elbowCurrentApplyButton" class="warning elbow-apply-button" disabled>应用电流环（RAM）</button>
+        </article>
+        <button id="elbowPidSaveButton" class="warning elbow-save-button" disabled>保存全部 PID 到电机 ROM</button>
+      </section>
+
     </aside>
 
     <section class="panel workspace-panel">

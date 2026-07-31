@@ -158,6 +158,52 @@ test('motor feedback is retained independently for shoulder and elbow', () => {
   });
 });
 
+test('shoulder tuning and gravity telemetry are retained', () => {
+  let state = reduceFirmwareEvent(createControlState(), {
+    kind: 'rmd-pid',
+    angleKp: 40,
+    angleKi: 0,
+    speedKp: 20,
+    speedKi: 5,
+    iqKp: 0,
+    iqKi: 0,
+  });
+  state = reduceFirmwareEvent(state, {
+    kind: 'gravity-status',
+    enabled: true,
+    link1GainDeg: 1.5,
+    link2GainDeg: 0.8,
+    maxBiasDeg: 4,
+    rampDegPerS: 2,
+    sign: -1,
+    biasDeg: -0.6,
+  });
+
+  assert.deepEqual(state.pid.shoulder, {
+    angleKp: 40,
+    angleKi: 0,
+    speedKp: 20,
+    speedKi: 5,
+    iqKp: 0,
+    iqKi: 0,
+  });
+  assert.equal(state.gravity.enabled, true);
+  assert.equal(state.gravity.biasDeg, -0.6);
+});
+
+test('elbow PID telemetry is retained independently for each loop', () => {
+  let state = reduceFirmwareEvent(createControlState(), {
+    kind: 'elbow-pid', loop: 'POSITION', kp: 10, ki: 2, kd: 1,
+  });
+  state = reduceFirmwareEvent(state, {
+    kind: 'elbow-pid', loop: 'SPEED', kp: 300, ki: 50, kd: 5,
+  });
+
+  assert.deepEqual(state.pid.elbow.position, { kp: 10, ki: 2, kd: 1 });
+  assert.deepEqual(state.pid.elbow.speed, { kp: 300, ki: 50, kd: 5 });
+  assert.deepEqual(state.pid.elbow.current, { kp: null, ki: null, kd: null });
+});
+
 test('READY without joint telemetry cannot select or confirm a target', () => {
   const state = {
     ...createControlState(),

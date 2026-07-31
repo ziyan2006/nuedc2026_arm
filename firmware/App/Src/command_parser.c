@@ -62,41 +62,6 @@ static bool parse_uint8(const char *text, uint8_t *value)
     return true;
 }
 
-static bool parse_joint(const char *text, arm_command_joint_t *joint)
-{
-    if (strcmp(text, "SHOULDER") == 0) {
-        *joint = ARM_COMMAND_JOINT_SHOULDER;
-        return true;
-    }
-    if (strcmp(text, "ELBOW") == 0) {
-        *joint = ARM_COMMAND_JOINT_ELBOW;
-        return true;
-    }
-    return false;
-}
-
-static bool parse_pid_field(const char *loop, const char *term,
-                            arm_command_pid_field_t *field)
-{
-    if (strcmp(loop, "SPEED") == 0 && strcmp(term, "KP") == 0) {
-        *field = ARM_COMMAND_PID_SPEED_KP;
-        return true;
-    }
-    if (strcmp(loop, "SPEED") == 0 && strcmp(term, "KI") == 0) {
-        *field = ARM_COMMAND_PID_SPEED_KI;
-        return true;
-    }
-    if (strcmp(loop, "POSITION") == 0 && strcmp(term, "KP") == 0) {
-        *field = ARM_COMMAND_PID_POSITION_KP;
-        return true;
-    }
-    if (strcmp(loop, "POSITION") == 0 && strcmp(term, "KI") == 0) {
-        *field = ARM_COMMAND_PID_POSITION_KI;
-        return true;
-    }
-    return false;
-}
-
 static bool parse_paper_corner(const char *text,
                                arm_command_paper_corner_t *corner)
 {
@@ -118,6 +83,53 @@ static bool parse_paper_corner(const char *text,
     }
     return false;
 }
+
+static bool parse_pid_uint16(const char *text, uint16_t *value)
+{
+    char *end;
+    unsigned long parsed;
+
+    parsed = strtoul(text, &end, 10);
+    if (end == text || *end != '\0' || parsed > 2000u) {
+        return false;
+    }
+    *value = (uint16_t)parsed;
+    return true;
+}
+
+static bool parse_elbow_pid_loop(
+    const char *text, arm_command_elbow_pid_loop_t *loop)
+{
+    if (strcmp(text, "POSITION") == 0) {
+        *loop = ARM_COMMAND_ELBOW_PID_POSITION;
+        return true;
+    }
+    if (strcmp(text, "SPEED") == 0) {
+        *loop = ARM_COMMAND_ELBOW_PID_SPEED;
+        return true;
+    }
+    if (strcmp(text, "CURRENT") == 0) {
+        *loop = ARM_COMMAND_ELBOW_PID_CURRENT;
+        return true;
+    }
+    return false;
+}
+
+static bool parse_sign(const char *text, int8_t *value)
+{
+    char *end;
+    long parsed;
+
+    if (text == NULL || value == NULL) {
+        return false;
+    }
+    parsed = strtol(text, &end, 10);
+    if (*text == '\0' || *end != '\0' || (parsed != -1 && parsed != 1)) {
+        return false;
+    }
+    *value = (int8_t)parsed;
+    return true;
+}
 bool command_parse(const char *line, arm_command_t *command)
 {
     char buffer[COMMAND_BUFFER_SIZE];
@@ -137,10 +149,12 @@ bool command_parse(const char *line, arm_command_t *command)
     command->type = ARM_COMMAND_INVALID;
     command->x_mm = 0.0f;
     command->y_mm = 0.0f;
-    command->joint = ARM_COMMAND_JOINT_SHOULDER;
-    command->pid_field = ARM_COMMAND_PID_SPEED_KP;
-    command->pid_value = 0u;
     memset(command->motor_pid_values, 0, sizeof(command->motor_pid_values));
+    command->gravity_link1_gain_deg = 0.0f;
+    command->gravity_link2_gain_deg = 0.0f;
+    command->gravity_max_bias_deg = 0.0f;
+    command->gravity_ramp_deg_per_s = 0.0f;
+    command->gravity_sign = -1;
     command->lift_height_mm = 0.0f;
     command->wrist_angle_deg = 0.0f;
     command->paper_corner = ARM_COMMAND_PAPER_CORNER_LB;
@@ -176,24 +190,6 @@ bool command_parse(const char *line, arm_command_t *command)
              strcmp(tokens[1], "SAVE") == 0) {
         command->type = ARM_COMMAND_ZERO_SAVE;
     }
-    else if (token_count == 3u && strcmp(tokens[0], "PID") == 0 &&
-             strcmp(tokens[1], "GET") == 0 &&
-             parse_joint(tokens[2], &command->joint)) {
-        command->type = ARM_COMMAND_PID_GET;
-    }
-    else if (token_count == 6u && strcmp(tokens[0], "PID") == 0 &&
-             strcmp(tokens[1], "SET") == 0 &&
-             parse_joint(tokens[2], &command->joint) &&
-             parse_pid_field(tokens[3], tokens[4], &command->pid_field) &&
-             parse_uint8(tokens[5], &command->pid_value)) {
-        command->type = ARM_COMMAND_PID_SET;
-    }
-    else if (token_count == 4u && strcmp(tokens[0], "PID") == 0 &&
-             strcmp(tokens[1], "SAVE") == 0 &&
-             parse_joint(tokens[2], &command->joint) &&
-             strcmp(tokens[3], "CONFIRM") == 0) {
-        command->type = ARM_COMMAND_PID_SAVE;
-    }
     else if (token_count == 4u && strcmp(tokens[0], "MOTOR") == 0 &&
              strcmp(tokens[1], "DIAG") == 0 &&
              strcmp(tokens[2], "SHOULDER") == 0 &&
@@ -211,6 +207,28 @@ bool command_parse(const char *line, arm_command_t *command)
              strcmp(tokens[2], "SHOULDER") == 0 &&
              strcmp(tokens[3], "STATUS") == 0) {
         command->type = ARM_COMMAND_MOTOR_DIAG_SHOULDER_STATUS;
+    }
+    else if (token_count == 4u && strcmp(tokens[0], "MOTOR") == 0 &&
+             strcmp(tokens[1], "DIAG") == 0 &&
+             strcmp(tokens[2], "ELBOW") == 0 &&
+             strcmp(tokens[3], "PID") == 0) {
+        command->type = ARM_COMMAND_MOTOR_DIAG_ELBOW_PID;
+    }
+    else if (token_count == 7u && strcmp(tokens[0], "MOTOR") == 0 &&
+             strcmp(tokens[1], "TUNE") == 0 &&
+             strcmp(tokens[2], "ELBOW") == 0 &&
+             parse_elbow_pid_loop(tokens[3], &command->elbow_pid_loop) &&
+             parse_pid_uint16(tokens[4], &command->elbow_pid_values[0]) &&
+             parse_pid_uint16(tokens[5], &command->elbow_pid_values[1]) &&
+             parse_pid_uint16(tokens[6], &command->elbow_pid_values[2])) {
+        command->type = ARM_COMMAND_MOTOR_TUNE_ELBOW_RAM;
+    }
+    else if (token_count == 5u && strcmp(tokens[0], "MOTOR") == 0 &&
+             strcmp(tokens[1], "TUNE") == 0 &&
+             strcmp(tokens[2], "SAVE") == 0 &&
+             strcmp(tokens[3], "ELBOW") == 0 &&
+             strcmp(tokens[4], "CONFIRM") == 0) {
+        command->type = ARM_COMMAND_MOTOR_TUNE_ELBOW_SAVE;
     }
     else if (token_count == 9u && strcmp(tokens[0], "MOTOR") == 0 &&
              strcmp(tokens[1], "TUNE") == 0 &&
@@ -235,6 +253,27 @@ bool command_parse(const char *line, arm_command_t *command)
              parse_uint8(tokens[9], &command->motor_pid_values[5]) &&
              strcmp(tokens[10], "CONFIRM") == 0) {
         command->type = ARM_COMMAND_MOTOR_TUNE_SHOULDER_ROM;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "GRAVITY") == 0 &&
+             strcmp(tokens[1], "STATUS") == 0) {
+        command->type = ARM_COMMAND_GRAVITY_STATUS;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "GRAVITY") == 0 &&
+             strcmp(tokens[1], "ON") == 0) {
+        command->type = ARM_COMMAND_GRAVITY_ON;
+    }
+    else if (token_count == 2u && strcmp(tokens[0], "GRAVITY") == 0 &&
+             strcmp(tokens[1], "OFF") == 0) {
+        command->type = ARM_COMMAND_GRAVITY_OFF;
+    }
+    else if (token_count == 7u && strcmp(tokens[0], "GRAVITY") == 0 &&
+             strcmp(tokens[1], "SET") == 0 &&
+             parse_finite_float(tokens[2], &command->gravity_link1_gain_deg) &&
+             parse_finite_float(tokens[3], &command->gravity_link2_gain_deg) &&
+             parse_finite_float(tokens[4], &command->gravity_max_bias_deg) &&
+             parse_finite_float(tokens[5], &command->gravity_ramp_deg_per_s) &&
+             parse_sign(tokens[6], &command->gravity_sign)) {
+        command->type = ARM_COMMAND_GRAVITY_SET;
     }
     else if (token_count == 2u && strcmp(tokens[0], "LIFT") == 0 &&
              strcmp(tokens[1], "UP") == 0) {

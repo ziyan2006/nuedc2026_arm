@@ -38,6 +38,38 @@ const elements = {
   elbowMotorOnline: byId('elbowMotorOnline'),
   elbowMotorAngle: byId('elbowMotorAngle'),
   elbowMotorError: byId('elbowMotorError'),
+  shoulderPidReadButton: byId('shoulderPidReadButton'),
+  shoulderPidApplyButton: byId('shoulderPidApplyButton'),
+  shoulderPidSaveButton: byId('shoulderPidSaveButton'),
+  shoulderAngleKpInput: byId('shoulderAngleKpInput'),
+  shoulderAngleKiInput: byId('shoulderAngleKiInput'),
+  shoulderSpeedKpInput: byId('shoulderSpeedKpInput'),
+  shoulderSpeedKiInput: byId('shoulderSpeedKiInput'),
+  shoulderIqKpInput: byId('shoulderIqKpInput'),
+  shoulderIqKiInput: byId('shoulderIqKiInput'),
+  elbowPidReadButton: byId('elbowPidReadButton'),
+  elbowPositionKpInput: byId('elbowPositionKpInput'),
+  elbowPositionKiInput: byId('elbowPositionKiInput'),
+  elbowPositionKdInput: byId('elbowPositionKdInput'),
+  elbowSpeedKpInput: byId('elbowSpeedKpInput'),
+  elbowSpeedKiInput: byId('elbowSpeedKiInput'),
+  elbowSpeedKdInput: byId('elbowSpeedKdInput'),
+  elbowCurrentKpInput: byId('elbowCurrentKpInput'),
+  elbowCurrentKiInput: byId('elbowCurrentKiInput'),
+  elbowCurrentKdInput: byId('elbowCurrentKdInput'),
+  elbowPositionApplyButton: byId('elbowPositionApplyButton'),
+  elbowSpeedApplyButton: byId('elbowSpeedApplyButton'),
+  elbowCurrentApplyButton: byId('elbowCurrentApplyButton'),
+  elbowPidSaveButton: byId('elbowPidSaveButton'),
+  gravityK1Input: byId('gravityK1Input'),
+  gravityK2Input: byId('gravityK2Input'),
+  gravityMaxInput: byId('gravityMaxInput'),
+  gravityRampInput: byId('gravityRampInput'),
+  gravitySignInput: byId('gravitySignInput'),
+  gravityApplyButton: byId('gravityApplyButton'),
+  gravityEnableButton: byId('gravityEnableButton'),
+  gravityDisableButton: byId('gravityDisableButton'),
+  gravityStatus: byId('gravityStatus'),
   paperStartButton: byId('paperStartButton'),
   paperCaptureButton: byId('paperCaptureButton'),
   paperSaveButton: byId('paperSaveButton'),
@@ -239,6 +271,82 @@ function renderMotorStatus(motor, onlineElement, angleElement, errorElement, sta
   errorElement.textContent = Number.isFinite(motor.error) ? String(motor.error) : '--';
 }
 
+const shoulderPidInputs = [
+  ['angleKp', 'shoulderAngleKpInput'],
+  ['angleKi', 'shoulderAngleKiInput'],
+  ['speedKp', 'shoulderSpeedKpInput'],
+  ['speedKi', 'shoulderSpeedKiInput'],
+  ['iqKp', 'shoulderIqKpInput'],
+  ['iqKi', 'shoulderIqKiInput'],
+];
+
+const elbowPidInputs = {
+  POSITION: ['elbowPositionKpInput', 'elbowPositionKiInput', 'elbowPositionKdInput'],
+  SPEED: ['elbowSpeedKpInput', 'elbowSpeedKiInput', 'elbowSpeedKdInput'],
+  CURRENT: ['elbowCurrentKpInput', 'elbowCurrentKiInput', 'elbowCurrentKdInput'],
+};
+
+const gravityInputs = [
+  ['link1GainDeg', 'gravityK1Input'],
+  ['link2GainDeg', 'gravityK2Input'],
+  ['maxBiasDeg', 'gravityMaxInput'],
+  ['rampDegPerS', 'gravityRampInput'],
+];
+
+function updateTuningInput(element, value, fractionDigits = 0) {
+  if (!Number.isFinite(value) || document.activeElement === element) return;
+  element.value = fractionDigits > 0 ? value.toFixed(fractionDigits) : String(value);
+}
+
+function readUnsignedPidValues() {
+  const values = shoulderPidInputs.map(([, key]) => Number(elements[key].value));
+  return values.every((value) => Number.isInteger(value) && value >= 0 && value <= 255)
+    ? values
+    : null;
+}
+
+function readElbowPidValues(loop) {
+  const values = elbowPidInputs[loop].map((key) => Number(elements[key].value));
+  return values.every((value) => Number.isInteger(value) && value >= 0 && value <= 2000)
+    ? values
+    : null;
+}
+
+function applyElbowPid(loop) {
+  const values = readElbowPidValues(loop);
+  if (!values) {
+    log('ERR', 'PID 参数必须是 0～2000 的整数', 'error');
+    return;
+  }
+  if (loop === 'CURRENT'
+    && !window.confirm('确认写入肘部电机电流环 PID？高增益可能导致剧烈振动、过流和发热。')) {
+    return;
+  }
+  sendCommand(`MOTOR TUNE ELBOW ${loop} ${values.join(' ')}`, {
+    dedupeKey: `elbow-pid-${loop.toLowerCase()}`,
+  });
+}
+
+function readGravityValues() {
+  const k1 = Number(elements.gravityK1Input.value);
+  const k2 = Number(elements.gravityK2Input.value);
+  const maximum = Number(elements.gravityMaxInput.value);
+  const ramp = Number(elements.gravityRampInput.value);
+  const sign = Number(elements.gravitySignInput.value);
+  if (![k1, k2, maximum, ramp, sign].every(Number.isFinite)
+    || Math.abs(k1) > 12 || Math.abs(k2) > 12 || maximum < 0 || maximum > 8
+    || ramp <= 0 || ramp > 20 || ![-1, 1].includes(sign)) {
+    return null;
+  }
+  return { k1, k2, maximum, ramp, sign };
+}
+
+function gravityStatusText() {
+  const gravity = state.gravity;
+  const stateText = gravity.enabled ? '已启用' : '已关闭';
+  return `重力补偿：${stateText} · 当前偏置 ${gravity.biasDeg.toFixed(1)}° · K1 ${gravity.link1GainDeg.toFixed(1)}° · K2 ${gravity.link2GainDeg.toFixed(1)}°`;
+}
+
 function startLiftMotion(command) {
   if (!state.connected || liftMotionActive !== null) return;
   liftMotionActive = command;
@@ -323,6 +431,8 @@ function renderPaperCalibration() {
 function render() {
   const permissions = derivePermissions(state);
   const connection = connectionDisplay(state);
+  const tuningAllowed = state.connected && !connection.stale
+    && state.controllerState === 'DISABLED' && state.fault === 0;
 
   elements.connectButton.disabled = !permissions.connect;
   elements.bluetoothConnectButton.disabled = !permissions.connect;
@@ -353,6 +463,27 @@ function render() {
   wristPresetButtons.forEach((button) => {
     button.disabled = !state.connected;
   });
+  elements.shoulderPidReadButton.disabled = !tuningAllowed;
+  elements.shoulderPidApplyButton.disabled = !tuningAllowed;
+  elements.shoulderPidSaveButton.disabled = !tuningAllowed;
+  elements.elbowPidReadButton.disabled = !tuningAllowed;
+  elements.elbowPositionApplyButton.disabled = !tuningAllowed;
+  elements.elbowSpeedApplyButton.disabled = !tuningAllowed;
+  elements.elbowCurrentApplyButton.disabled = !tuningAllowed;
+  elements.elbowPidSaveButton.disabled = !tuningAllowed;
+  elements.gravityApplyButton.disabled = !tuningAllowed;
+  elements.gravityEnableButton.disabled = !tuningAllowed || state.gravity.enabled;
+  elements.gravityDisableButton.disabled = !tuningAllowed || !state.gravity.enabled;
+  shoulderPidInputs.forEach(([, key]) => {
+    elements[key].disabled = !tuningAllowed;
+  });
+  Object.values(elbowPidInputs).flat().forEach((key) => {
+    elements[key].disabled = !tuningAllowed;
+  });
+  gravityInputs.forEach(([, key]) => {
+    elements[key].disabled = !tuningAllowed;
+  });
+  elements.gravitySignInput.disabled = !tuningAllowed;
   elements.workspace.classList.toggle('locked', !permissions.selectTarget);
 
   elements.connectionBadge.textContent = connection.label;
@@ -403,6 +534,24 @@ function render() {
     elements.elbowMotorError,
     connection.stale,
   );
+  shoulderPidInputs.forEach(([property, key]) => {
+    updateTuningInput(elements[key], state.pid.shoulder[property]);
+  });
+  Object.entries(elbowPidInputs).forEach(([loop, keys]) => {
+    const values = state.pid.elbow[loop.toLowerCase()];
+    updateTuningInput(elements[keys[0]], values.kp);
+    updateTuningInput(elements[keys[1]], values.ki);
+    updateTuningInput(elements[keys[2]], values.kd);
+  });
+  gravityInputs.forEach(([property, key]) => {
+    updateTuningInput(elements[key], state.gravity[property], 1);
+  });
+  if (document.activeElement !== elements.gravitySignInput) {
+    elements.gravitySignInput.value = String(state.gravity.sign);
+  }
+  elements.gravityStatus.textContent = state.connected
+    ? gravityStatusText()
+    : '未读取重力补偿状态';
   renderPaperCalibration();
 }
 
@@ -453,6 +602,7 @@ async function connect() {
     sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
     sendCommand('MAGNET STATUS', { dedupeKey: 'magnet-status' });
     sendCommand('WRIST STATUS', { dedupeKey: 'wrist-status' });
+    sendCommand('MOTOR DIAG SHOULDER PID', { dedupeKey: 'shoulder-pid', quiet: true });
     sendCommand('PAPER CALIBRATION STATUS', { dedupeKey: 'paper-status', quiet: true });
   }
   catch (error) {
@@ -479,6 +629,7 @@ async function connectBluetooth() {
     sendCommand('LIFT STATUS', { dedupeKey: 'lift-status' });
     sendCommand('MAGNET STATUS', { dedupeKey: 'magnet-status' });
     sendCommand('WRIST STATUS', { dedupeKey: 'wrist-status' });
+    sendCommand('MOTOR DIAG SHOULDER PID', { dedupeKey: 'shoulder-pid', quiet: true });
     sendCommand('PAPER CALIBRATION STATUS', { dedupeKey: 'paper-status', quiet: true });
   }
   catch (error) {
@@ -616,6 +767,55 @@ elements.stopButton.addEventListener('click', () => {
   if (sendCommand('STOP', { priority: 'stop' })) setCommandingState('STOPPING', true);
 });
 elements.statusButton.addEventListener('click', () => sendCommand('STATUS', { dedupeKey: 'status' }));
+elements.shoulderPidReadButton.addEventListener('click', () => {
+  sendCommand('MOTOR DIAG SHOULDER PID', { dedupeKey: 'shoulder-pid' });
+});
+elements.shoulderPidApplyButton.addEventListener('click', () => {
+  const values = readUnsignedPidValues();
+  if (!values) {
+    log('ERR', 'PID 参数必须是 0～255 的整数', 'error');
+    return;
+  }
+  sendCommand(`MOTOR TUNE SHOULDER ${values.join(' ')}`, { dedupeKey: 'shoulder-pid-apply' });
+});
+elements.shoulderPidSaveButton.addEventListener('click', () => {
+  const values = readUnsignedPidValues();
+  if (!values) {
+    log('ERR', 'PID 参数必须是 0～255 的整数', 'error');
+    return;
+  }
+  if (!window.confirm('确认将 PID 保存到肩部电机 ROM？这会在电机断电后仍保留。')) return;
+  sendCommand(`MOTOR TUNE SAVE SHOULDER ${values.join(' ')} CONFIRM`, {
+    dedupeKey: 'shoulder-pid-save',
+  });
+});
+elements.elbowPidReadButton.addEventListener('click', () => {
+  sendCommand('MOTOR DIAG ELBOW PID', { dedupeKey: 'elbow-pid-read' });
+});
+elements.elbowPositionApplyButton.addEventListener('click', () => applyElbowPid('POSITION'));
+elements.elbowSpeedApplyButton.addEventListener('click', () => applyElbowPid('SPEED'));
+elements.elbowCurrentApplyButton.addEventListener('click', () => applyElbowPid('CURRENT'));
+elements.elbowPidSaveButton.addEventListener('click', () => {
+  if (!window.confirm('确认将肘部电机当前三个环路 PID 保存到 ROM？断电后仍会保留。')) return;
+  sendCommand('MOTOR TUNE SAVE ELBOW CONFIRM', { dedupeKey: 'elbow-pid-save' });
+});
+elements.gravityApplyButton.addEventListener('click', () => {
+  const values = readGravityValues();
+  if (!values) {
+    log('ERR', '重力补偿参数超出允许范围', 'error');
+    return;
+  }
+  sendCommand(
+    `GRAVITY SET ${values.k1.toFixed(1)} ${values.k2.toFixed(1)} ${values.maximum.toFixed(1)} ${values.ramp.toFixed(1)} ${values.sign}`,
+    { dedupeKey: 'gravity-set' },
+  );
+});
+elements.gravityEnableButton.addEventListener('click', () => {
+  sendCommand('GRAVITY ON', { dedupeKey: 'gravity-enable' });
+});
+elements.gravityDisableButton.addEventListener('click', () => {
+  sendCommand('GRAVITY OFF', { dedupeKey: 'gravity-disable' });
+});
 elements.paperStartButton.addEventListener('click', () => {
   if (!window.confirm('确认机械臂已失能，且末端可以安全手动拖动？')) return;
   paperCalibrationActive = true;

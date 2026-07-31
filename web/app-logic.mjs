@@ -15,6 +15,8 @@ export function shouldDisplaySerialEvent(event) {
   return ![
     'status',
     'motor-status',
+    'rmd-pid',
+    'gravity-status',
     'lift-status',
     'magnet-status',
     'wrist-status',

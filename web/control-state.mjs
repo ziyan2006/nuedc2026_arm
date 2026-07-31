@@ -31,6 +31,30 @@ export function createControlState() {
         error: null,
       },
     },
+    pid: {
+      shoulder: {
+        angleKp: null,
+        angleKi: null,
+        speedKp: null,
+        speedKi: null,
+        iqKp: null,
+        iqKi: null,
+      },
+      elbow: {
+        position: { kp: null, ki: null, kd: null },
+        speed: { kp: null, ki: null, kd: null },
+        current: { kp: null, ki: null, kd: null },
+      },
+    },
+    gravity: {
+      enabled: false,
+      link1GainDeg: 0,
+      link2GainDeg: 0,
+      maxBiasDeg: 4,
+      rampDegPerS: 2,
+      sign: -1,
+      biasDeg: 0,
+    },
     lift: {
       motion: 'STOPPED',
       active: false,
@@ -105,6 +129,57 @@ export function reduceFirmwareEvent(state, event, now = Date.now()) {
       motors: {
         shoulder: { ...event.shoulder },
         elbow: { ...event.elbow },
+      },
+    };
+  }
+
+  if (event.kind === 'rmd-pid') {
+    return {
+      ...state,
+      pid: {
+        ...state.pid,
+        shoulder: {
+          angleKp: event.angleKp,
+          angleKi: event.angleKi,
+          speedKp: event.speedKp,
+          speedKi: event.speedKi,
+          iqKp: event.iqKp,
+          iqKi: event.iqKi,
+        },
+      },
+    };
+  }
+
+  if (event.kind === 'elbow-pid') {
+    const loop = event.loop.toLowerCase();
+    if (!Object.hasOwn(state.pid.elbow, loop)) return state;
+    return {
+      ...state,
+      pid: {
+        ...state.pid,
+        elbow: {
+          ...state.pid.elbow,
+          [loop]: {
+            kp: event.kp,
+            ki: event.ki,
+            kd: event.kd,
+          },
+        },
+      },
+    };
+  }
+
+  if (event.kind === 'gravity-status') {
+    return {
+      ...state,
+      gravity: {
+        enabled: event.enabled,
+        link1GainDeg: event.link1GainDeg,
+        link2GainDeg: event.link2GainDeg,
+        maxBiasDeg: event.maxBiasDeg,
+        rampDegPerS: event.rampDegPerS,
+        sign: event.sign,
+        biasDeg: event.biasDeg,
       },
     };
   }

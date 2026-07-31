@@ -94,6 +94,24 @@ button:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
 .motor-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 8px; }
 .motor-metrics span { display: grid; gap: 2px; color: #68778b; font-size: 10px; font-weight: 700; }
 .motor-metrics strong { color: #26364a; font-size: 15px; font-variant-numeric: tabular-nums; }
+.shoulder-tuning-section { background: linear-gradient(145deg, #f8fbff, #f2f6fa); }
+.elbow-tuning-section { background: linear-gradient(145deg, #f8fbff, #f3f7fb); }
+.tuning-heading { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; color: #26364a; font-size: 12px; }
+.tuning-heading button { margin: 0; }
+.gravity-heading { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #cbd7e4; }
+.tuning-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 8px; }
+.tuning-grid label { display: grid; gap: 4px; color: #68778b; font-size: 10px; font-weight: 800; }
+.tuning-grid input, .tuning-grid select { min-width: 0; padding: 7px; border: 1px solid #b8c2cf; border-radius: 7px; background: #fff; color: #26364a; font: 12px Consolas, monospace; font-variant-numeric: tabular-nums; }
+.tuning-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 8px; }
+.tuning-actions button { margin: 0; }
+.gravity-status { display: block; margin-top: 8px; padding: 8px; border-radius: 7px; background: #eaf0f7; color: #4e6177; font-size: 11px; font-weight: 700; line-height: 1.45; }
+.elbow-loop-card { margin-top: 8px; padding: 9px; border: 1px solid #cbd7e4; border-radius: 8px; background: #fff; }
+.elbow-loop-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: #26364a; font-size: 12px; }
+.elbow-loop-heading span { color: #7a8798; font-size: 10px; font-weight: 700; }
+.elbow-loop-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.elbow-apply-button, .elbow-save-button { width: 100%; margin: 8px 0 0; }
+.elbow-current-card { border-color: #e6c58f; background: #fffaf1; }
+.elbow-current-warning { margin: 7px 0 0; color: #9a5b00; font-size: 10px; font-weight: 750; line-height: 1.45; }
 
 .workspace-panel { display: flex; flex-direction: column; min-width: 0; }
 .workspace-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-bottom: 9px; }

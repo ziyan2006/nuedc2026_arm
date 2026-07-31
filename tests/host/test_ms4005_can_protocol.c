@@ -15,6 +15,7 @@ int main(void)
     int16_t output_power;
     int16_t speed_dps;
     uint16_t encoder;
+    ms4005_pid_parameters_t pid;
     const uint8_t multi_turn_response[] = {
         0x92u, 0xC7u, 0xCFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu
     };
@@ -29,6 +30,55 @@ int main(void)
     ASSERT_EQ_INT(0x88, frame[0]);
     ASSERT_EQ_INT(0x00, frame[1]);
     ASSERT_EQ_INT(0x00, frame[7]);
+
+    ASSERT_TRUE(ms4005_can_build_read_setting_pid(
+        MS4005_CONTROL_PARAMETER_POSITION_PID, frame, sizeof(frame)));
+    ASSERT_EQ_INT(0x40, frame[0]);
+    ASSERT_EQ_INT(0xA0, frame[1]);
+    ASSERT_EQ_INT(0x00, frame[2]);
+    ASSERT_EQ_INT(0x00, frame[7]);
+
+    frame[0] = 0x40u;
+    frame[1] = 0xA4u;
+    frame[2] = 0x2Cu;
+    frame[3] = 0x01u;
+    frame[4] = 0x32u;
+    frame[5] = 0x00u;
+    frame[6] = 0x05u;
+    frame[7] = 0x00u;
+    ASSERT_TRUE(ms4005_can_parse_setting_pid(
+        frame, sizeof(frame), MS4005_CONTROL_PARAMETER_SPEED_PID, &pid));
+    ASSERT_EQ_INT(300, pid.kp);
+    ASSERT_EQ_INT(50, pid.ki);
+    ASSERT_EQ_INT(5, pid.kd);
+    ASSERT_TRUE(!ms4005_can_parse_setting_pid(
+        frame, sizeof(frame), MS4005_CONTROL_PARAMETER_CURRENT_PID, &pid));
+
+    pid.kp = 300u;
+    pid.ki = 50u;
+    pid.kd = 5u;
+    ASSERT_TRUE(ms4005_can_build_write_setting_pid(
+        MS4005_CONTROL_PARAMETER_SPEED_PID, &pid, frame, sizeof(frame)));
+    ASSERT_EQ_INT(0x42, frame[0]);
+    ASSERT_EQ_INT(0xA4, frame[1]);
+    ASSERT_EQ_INT(0x2C, frame[2]);
+    ASSERT_EQ_INT(0x01, frame[3]);
+    ASSERT_EQ_INT(0x32, frame[4]);
+    ASSERT_EQ_INT(0x00, frame[5]);
+    ASSERT_EQ_INT(0x05, frame[6]);
+    ASSERT_EQ_INT(0x00, frame[7]);
+    ASSERT_TRUE(ms4005_can_parse_write_setting_pid(
+        frame, sizeof(frame), MS4005_CONTROL_PARAMETER_SPEED_PID, &pid));
+
+    ASSERT_TRUE(ms4005_can_build_save_settings(frame, sizeof(frame)));
+    ASSERT_EQ_INT(0x44, frame[0]);
+    ASSERT_EQ_INT(0x05, frame[1]);
+    ASSERT_EQ_INT(0xFA, frame[2]);
+    ASSERT_EQ_INT(0x00, frame[7]);
+    frame[2] = 0x01u;
+    ASSERT_TRUE(ms4005_can_parse_save_settings(frame, sizeof(frame)));
+    frame[2] = 0x00u;
+    ASSERT_TRUE(!ms4005_can_parse_save_settings(frame, sizeof(frame)));
 
     ASSERT_TRUE(ms4005_can_build_multi_turn_position(120u, -18000,
                                                       frame, sizeof(frame)));

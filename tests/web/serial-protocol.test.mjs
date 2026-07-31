@@ -124,6 +124,54 @@ test('motor status exposes both joint buses, angles, and errors', () => {
   );
 });
 
+test('RMD PID status exposes all six tunable gains', () => {
+  assert.deepEqual(
+    parseFirmwareLine(
+      'RMD PID ANGLE_KP=40 ANGLE_KI=0 SPEED_KP=20 SPEED_KI=5 IQ_KP=0 IQ_KI=0',
+    ),
+    {
+      kind: 'rmd-pid',
+      angleKp: 40,
+      angleKi: 0,
+      speedKp: 20,
+      speedKi: 5,
+      iqKp: 0,
+      iqKi: 0,
+    },
+  );
+});
+
+test('MS4005 PID status exposes one elbow control loop', () => {
+  assert.deepEqual(
+    parseFirmwareLine('ELBOW PID LOOP=SPEED KP=300 KI=50 KD=5'),
+    {
+      kind: 'elbow-pid',
+      loop: 'SPEED',
+      kp: 300,
+      ki: 50,
+      kd: 5,
+    },
+  );
+});
+
+test('gravity status exposes applied bias and configuration', () => {
+  assert.deepEqual(
+    parseFirmwareLine(
+      'GRAVITY STATUS ENABLED=1 K1=1.5 K2=0.8 MAX=4.0 RAMP=2.0 SIGN=-1 BIAS=-0.6',
+    ),
+    {
+      kind: 'gravity-status',
+      enabled: true,
+      link1GainDeg: 1.5,
+      link2GainDeg: 0.8,
+      maxBiasDeg: 4,
+      rampDegPerS: 2,
+      sign: -1,
+      biasDeg: -0.6,
+    },
+  );
+});
+
 test('stepper lift status exposes bench-mode protection, homing, limits, and estimated pulses', () => {
   assert.deepEqual(
     parseFirmwareLine(

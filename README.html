@@ -313,10 +313,13 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
                <tr><td>PAPER CAPTURE &lt;LB|RB|RT|LT&gt;</td><td>两路角度反馈有效</td><td>固件快照当前末端坐标；四点完成后返回拟合结果。</td></tr>
                <tr><td>PAPER CALIBRATION STATUS / SAVE / CLEAR</td><td>按操作要求</td><td>查询拟合、写入 Flash 或清除纸面标定。</td></tr>
                <tr><td>PAPER GOTO &lt;X_MM&gt; &lt;Y_MM&gt;</td><td>READY 且 A4 标定有效</td><td>将纸面毫米坐标映射为机械臂坐标并执行平面移动。</td></tr>
-               <tr><td>PID GET/SET/SAVE ...</td><td>任意</td><td>仅保留旧语法兼容，当前统一返回 <code>ERR PID_UNSUPPORTED</code>。</td></tr>
+               <tr><td>PID GET/SET/SAVE ...</td><td>任意</td><td>仅保留旧 F32C 语法兼容，当前返回 <code>ERR PID_UNSUPPORTED</code>。</td></tr>
                <tr><td>MOTOR DIAG SHOULDER PID / ACCEL / STATUS</td><td>维护调试</td><td>读取肩部 RMD PID、加速度或运动状态。</td></tr>
-               <tr><td>MOTOR TUNE SHOULDER &lt;6 个 PID 值&gt;</td><td>维护调试</td><td>使用 <code>0x31</code> 仅写入 RMD RAM，断电后恢复电机原值。</td></tr>
-               <tr><td>MOTOR TUNE SAVE SHOULDER &lt;6 个 PID 值&gt; CONFIRM</td><td>明确确认参数正确</td><td>使用 <code>0x32</code> 写入 RMD ROM；当前实机值为 <code>40 0 20 5 0 0</code>，写入后应再次读取核对。</td></tr>
+               <tr><td>MOTOR TUNE SHOULDER &lt;6 个 PID 值&gt;</td><td>DISABLED</td><td>使用 <code>0x31</code> 仅写入 RMD RAM，断电后恢复电机原值。</td></tr>
+               <tr><td>MOTOR TUNE SAVE SHOULDER &lt;6 个 PID 值&gt; CONFIRM</td><td>DISABLED，且明确确认参数正确</td><td>使用 <code>0x32</code> 写入 RMD ROM；写入后应再次读取核对。</td></tr>
+               <tr><td>GRAVITY STATUS</td><td>任意</td><td>读取重力补偿参数、开关和当前已应用偏置角。</td></tr>
+               <tr><td>GRAVITY SET K1 K2 MAX RAMP SIGN</td><td>DISABLED</td><td>仅在 RAM 设置模型；K1/K2 为 −12～12°，最大偏置 0～8°，斜坡 0～20°/s，SIGN 为 −1 或 1。</td></tr>
+               <tr><td>GRAVITY ON / GRAVITY OFF</td><td>DISABLED</td><td>开关外层肩部补偿；切换、使能、失能和故障时已应用偏置归零，避免突跳。</td></tr>
                <tr><td>HELP</td><td>任意</td><td>返回固件支持命令的简表。</td></tr>
             </tbody>
           </table>
@@ -333,6 +336,8 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>OK MOVING X=&lt;...&gt; Y=&lt;...&gt; J1=&lt;...&gt; J2=&lt;...&gt;</td><td>目标已接受，后续等待完成或错误回复。</td></tr>
               <tr><td>OK REACHED</td><td>两关节进入 ±1° 到位容差。</td></tr>
               <tr><td>WARN SETTLED_WITH_ERROR</td><td>两关节在 ±3° 内稳定但未达到 ±1°；以实时状态为准。</td></tr>
+              <tr><td>RMD PID ANGLE_KP=... ANGLE_KI=... SPEED_KP=... SPEED_KI=... IQ_KP=... IQ_KI=...</td><td>肩部 RMD 当前 PID 六项参数。</td></tr>
+              <tr><td>GRAVITY STATUS ENABLED=&lt;0|1&gt; K1=... K2=... MAX=... RAMP=... SIGN=... BIAS=...</td><td>肩部外层重力补偿状态；BIAS 是按斜坡实际下发到肩部目标的偏置角。</td></tr>
               <tr><td>LIFT STATUS ... REFERENCE=&lt;TOP|NONE&gt; ENDPOINT=&lt;TOP|BOTTOM|UNKNOWN&gt; POSITION_STEPS=&lt;N&gt; TARGET_STEPS=&lt;N&gt; RATE_HZ=&lt;N&gt;</td><td>人工参考、端点互锁、软行程位置、目标与实时频率；没有机械限位时不构成真实防撞保护。</td></tr>
                <tr><td>MAGNET STATUS ACTIVE=&lt;0|1&gt;</td><td><code>1</code> 为 PB5 高电平吸附，<code>0</code> 为低电平释放。</td></tr>
                <tr><td>WRIST STATUS ANGLE=&lt;...&gt; PULSE_US=&lt;N&gt; HOLDING=1</td><td>腕部舵机当前命令角度、PWM 脉宽和持续保持标志。</td></tr>
@@ -352,7 +357,9 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>ERR FEEDBACK_TIMEOUT</td><td>任一电机连续约 300 ms 没有有效角度反馈；固件会同时失能两个关节。检查电源、RS485/CAN 收发器、公共地和线束。</td></tr>
               <tr><td>ERR MOTION_TIMEOUT</td><td>10 s 内未进入允许完成范围；检查负载、PID、机械干涉与关节限位。</td></tr>
               <tr><td>ERR MOTOR_IO</td><td>电机命令发送或控制链路失败；检查供电、串口和电机状态。</td></tr>
-              <tr><td>ERR PID_UNSUPPORTED</td><td>当前 RMD-S-5005 与 MS4005 V3 不支持通过本系统网页或文本命令调 PID。</td></tr>
+              <tr><td>ERR PID_UNSUPPORTED</td><td>旧 F32C PID 命令语法不适用于当前电机。</td></tr>
+              <tr><td>ERR PID_REQUIRES_DISABLED / ERR GRAVITY_REQUIRES_DISABLED</td><td>先失能机械臂再修改 PID 或重力补偿，避免运行中突跳。</td></tr>
+              <tr><td>ERR GRAVITY_PARAMETER_RANGE</td><td>检查重力增益、限幅、斜坡和方向范围。</td></tr>
               <tr><td>ERR LIFT_REFERENCE_REQUIRED / ERR LIFT_BUSY / ERR LIFT_TARGET_RANGE</td><td>先手动放置到最高点并确认参考；等待当前升降完成；目标必须处于软行程内。</td></tr>
               <tr><td>ERR PAPER_CALIBRATION_REQUIRED / ERR PAPER_CALIBRATION_STALE</td><td>尚未保存 A4 标定，或关节零位/连杆配置已改变；重新完成四点采集并保存。</td></tr>
               <tr><td>ERR PAPER_CAPTURE_FEEDBACK / ERR PAPER_CORNER_ORDER / ERR PAPER_FIT_ERROR</td><td>检查两路角度反馈、角点顺序以及拟合比例和残差。</td></tr>

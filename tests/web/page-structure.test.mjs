@@ -63,6 +63,38 @@ const requiredIds = [
   'paperCorners',
   'paperVerifyPoint',
   'paperVerifyButton',
+  'shoulderPidReadButton',
+  'shoulderPidApplyButton',
+  'shoulderPidSaveButton',
+  'shoulderAngleKpInput',
+  'shoulderAngleKiInput',
+  'shoulderSpeedKpInput',
+  'shoulderSpeedKiInput',
+  'shoulderIqKpInput',
+  'shoulderIqKiInput',
+  'elbowPidReadButton',
+  'elbowPositionKpInput',
+  'elbowPositionKiInput',
+  'elbowPositionKdInput',
+  'elbowSpeedKpInput',
+  'elbowSpeedKiInput',
+  'elbowSpeedKdInput',
+  'elbowCurrentKpInput',
+  'elbowCurrentKiInput',
+  'elbowCurrentKdInput',
+  'elbowPositionApplyButton',
+  'elbowSpeedApplyButton',
+  'elbowCurrentApplyButton',
+  'elbowPidSaveButton',
+  'gravityK1Input',
+  'gravityK2Input',
+  'gravityMaxInput',
+  'gravityRampInput',
+  'gravitySignInput',
+  'gravityApplyButton',
+  'gravityEnableButton',
+  'gravityDisableButton',
+  'gravityStatus',
 ];
 
 test('page contains every application binding and safety wording', async () => {
@@ -79,7 +111,7 @@ test('page contains every application binding and safety wording', async () => {
   assert.match(html, /A4 纸坐标标定/);
   assert.match(html, /LB → RB → RT → LT/);
   assert.match(html, /rel=["']icon["'][^>]*href=["']data:,["']/);
-  assert.doesNotMatch(html, /id=["']pid/i);
+  assert.match(html, /肩部调参/);
   assert.match(html, /type="module" src="\.\/app\.mjs"/);
 });
 
@@ -96,6 +128,8 @@ test('styles preserve three columns and visible emergency stop', async () => {
   assert.match(css, /\.motor-card-grid\s*\{/);
   assert.match(css, /\.motor-online\.connected\s*\{/);
   assert.match(css, /font-variant-numeric:\s*tabular-nums/);
+  assert.match(css, /\.tuning-grid\s*\{/);
+  assert.match(css, /\.gravity-status\s*\{/);
 });
 
 test('application source includes all safety commands and lifecycle hooks', async () => {
@@ -108,6 +142,9 @@ test('application source includes all safety commands and lifecycle hooks', asyn
     'LIFT REFERENCE TOP', 'LIFT GO TOP', 'LIFT GO BOTTOM', 'LIFT STOP',
     'MAGNET ON', 'MAGNET OFF', 'MAGNET STATUS', 'PAPER CALIBRATION START',
     'PAPER CALIBRATION SAVE', 'PAPER CALIBRATION CLEAR', 'PAPER CAPTURE', 'PAPER GOTO', 'window.confirm',
+    'MOTOR DIAG SHOULDER PID', 'MOTOR TUNE SHOULDER', 'MOTOR DIAG ELBOW PID',
+    'MOTOR TUNE ELBOW', 'MOTOR TUNE SAVE ELBOW CONFIRM',
+    'GRAVITY SET', 'GRAVITY ON', 'GRAVITY OFF',
     'visibilitychange', 'beforeunload', 'navigator.serial.getPorts', 'navigator.bluetooth',
   ]) {
     assert.ok(source.includes(marker), `missing app marker: ${marker}`);

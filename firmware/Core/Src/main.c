@@ -16,7 +16,6 @@
 #include "bsp_wrist_servo.h"
 #include "dual_motor_smoke_test.h"
 #include "command_parser.h"
-#include "f32c_protocol.h"
 #include "lift_controller.h"
 #include "ms4005_can_protocol.h"
 #include "paper_runtime.h"
@@ -27,19 +26,24 @@
 #define MOTOR_FRAME_MAX 24u
 #define PC_LINE_MAX 96u
 #define RESPONSE_MAX 192u
+#define MS4005_PID_DIAG_INTERVAL_MS 20u
+#define MS4005_PID_DIAG_TIMEOUT_MS 300u
+#define MS4005_PID_DIAG_ALL_MASK 0x07u
+
+typedef enum {
+    MS4005_PID_PENDING_NONE = 0,
+    MS4005_PID_PENDING_WRITE_ACK,
+    MS4005_PID_PENDING_READBACK,
+    MS4005_PID_PENDING_SAVE
+} ms4005_pid_pending_type_t;
 
 typedef struct {
-    bsp_motor_t bus;
-    uint8_t motor_id;
-    float direction;
-    float zero_offset_deg;
-    float total_angle_deg;
-    float mechanical_angle_deg;
-    uint32_t mechanical_angle_ms;
-    bool total_angle_valid;
-    bool mechanical_angle_valid;
-    f32c_feedback_type_t next_feedback_type;
-} f32c_motor_context_t;
+    ms4005_pid_pending_type_t type;
+    ms4005_control_parameter_t parameter;
+    ms4005_pid_parameters_t expected;
+    uint32_t deadline_ms;
+} ms4005_pid_pending_t;
+
 
 typedef struct {
     bsp_motor_t bus;
@@ -82,23 +86,11 @@ typedef enum {
     ARM_CALIBRATION_SAVED
 } arm_calibration_state_t;
 
-typedef enum {
-    PID_PENDING_NONE = 0,
-    PID_PENDING_GET,
-    PID_PENDING_SET
-} pid_pending_type_t;
-
-typedef struct {
-    pid_pending_type_t type;
-    f32c_pid_field_t field;
-    uint8_t expected_value;
-    uint8_t verify_attempts;
-    uint8_t write_address_index;
-    uint32_t deadline_ms;
-} pid_pending_t;
-
 static arm_controller_t controller;
-static pid_pending_t pid_pending[2];
+static bool ms4005_pid_diag_active;
+static uint8_t ms4005_pid_diag_received_mask;
+static uint32_t ms4005_pid_diag_deadline_ms;
+static ms4005_pid_pending_t ms4005_pid_pending;
 static lift_controller_t lift_controller;
 static bool lift_height_set;
 static float lift_height_mm;
@@ -244,10 +236,6 @@ static void load_saved_calibration(void)
     }
 }
 
-static bool send_frame(f32c_motor_context_t *motor, const uint8_t *frame, size_t length)
-{
-    return length > 0u && bsp_motor_send(motor->bus, frame, length);
-}
 
 static bool send_rmds_frame(rmds_motor_context_t *motor,
                             const uint8_t *frame, size_t length)
@@ -264,159 +252,34 @@ static bool send_ms4005_frame(ms4005_motor_context_t *motor,
            bsp_can_send(standard_id, frame);
 }
 
-static bool send_frame_delayed(f32c_motor_context_t *motor, const uint8_t *frame,
-                               size_t length, uint32_t delay_ms)
-{
-    if (!send_frame(motor, frame, length)) {
-        return false;
-    }
-    wait_ms(delay_ms);
-    return true;
-}
 
-static bool pid_operation_active(const f32c_motor_context_t *motor)
-{
-    return pid_pending[(unsigned int)motor->bus].type != PID_PENDING_NONE;
-}
-
-static bool any_pid_operation_active(void)
-{
-    return pid_pending[0].type != PID_PENDING_NONE ||
-           pid_pending[1].type != PID_PENDING_NONE;
-}
-
-static bool pid_state_allowed(void)
-{
-    return arm_controller_pid_tuning_allowed(&controller);
-}
-
-static void refresh_feedback_deadlines(void)
-{
-    const uint32_t now_ms = bsp_time_now_ms();
-
-    controller.feedback_ms[0] = now_ms;
-    controller.feedback_ms[1] = now_ms;
-}
-
-static bool motor_enable(void *context)
-{
-    uint8_t frame[8];
-    f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-
-    motor->next_feedback_type = F32C_FEEDBACK_TOTAL_ANGLE;
-    return send_frame_delayed(motor, frame,
-                              f32c_build_enable(motor->motor_id, frame, sizeof(frame)),
-                              ARM_F32C_SHORT_DELAY_MS);
-}
-
-static bool motor_disable(void *context)
-{
-    uint8_t frame[8];
-    f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-
-    motor->next_feedback_type = F32C_FEEDBACK_MECHANICAL_ANGLE;
-    return send_frame(motor, frame,
-                      f32c_build_disable(motor->motor_id, frame, sizeof(frame)));
-}
-
-static bool motor_set_position_mode(void *context)
-{
-    uint8_t frame[8];
-    f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    return send_frame_delayed(motor, frame,
-                              f32c_build_mode(motor->motor_id, 1u, frame, sizeof(frame)),
-                              ARM_F32C_SHORT_DELAY_MS);
-}
-
-static bool motor_set_speed(void *context, int16_t rpm)
-{
-    uint8_t frame[8];
-    f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    return send_frame_delayed(motor, frame,
-                              f32c_build_speed(motor->motor_id, rpm, frame, sizeof(frame)),
-                              ARM_F32C_COMMAND_DELAY_MS);
-}
-
-static bool motor_set_position(void *context, int32_t joint_angle_tenths)
-{
-    uint8_t frame[12];
-    f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    const float joint_angle_deg = (float)joint_angle_tenths / 10.0f;
-    const float target_mechanical_deg = normalize_degrees(
-        motor->direction * joint_angle_deg + motor->zero_offset_deg);
-    float target_total_deg;
-    int32_t motor_angle_tenths;
-
-    if (!motor->total_angle_valid || !motor->mechanical_angle_valid) {
-        return false;
-    }
-    target_total_deg = motor->total_angle_deg + motor->direction *
-        shortest_angle_delta(target_mechanical_deg, motor->mechanical_angle_deg);
-    motor_angle_tenths = (int32_t)lroundf(target_total_deg * 10.0f);
-    return send_frame_delayed(motor, frame,
-                              f32c_build_position(motor->motor_id, motor_angle_tenths,
-                                                  frame, sizeof(frame)),
-                              ARM_F32C_COMMAND_DELAY_MS);
-}
-
-static bool motor_request_angle(void *context)
-{
-    uint8_t frame[8];
-    f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    const f32c_feedback_type_t requested_type = motor->next_feedback_type;
-
-    if (pid_operation_active(motor)) {
-        return true;
-    }
-    if (!send_frame(motor, frame,
-                    f32c_build_feedback_request(motor->motor_id, requested_type,
-                                                 frame, sizeof(frame)))) {
-        return false;
-    }
-    motor->next_feedback_type = f32c_next_angle_feedback_type(requested_type);
-    return true;
-}
-
-static bool motor_set_zero(void *context)
-{
-    uint8_t frame[8];
-    f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    return send_frame_delayed(motor, frame,
-                              f32c_build_set_zero(motor->motor_id, frame, sizeof(frame)),
-                              ARM_F32C_SHORT_DELAY_MS);
-}
-
-static bool motor_clear_turns(void *context)
-{
-    uint8_t frame[8];
-    f32c_motor_context_t *motor = (f32c_motor_context_t *)context;
-    return send_frame_delayed(motor, frame,
-                              f32c_build_clear_turns(motor->motor_id, frame, sizeof(frame)),
-                              ARM_F32C_SHORT_DELAY_MS);
-}
-
-static arm_motor_port_t make_motor_port(f32c_motor_context_t *motor)
-{
-    arm_motor_port_t port = {
-        motor,
-        motor_enable,
-        motor_disable,
-        motor_set_position_mode,
-        motor_set_speed,
-        motor_set_position,
-        motor_request_angle,
-        motor_set_zero,
-        motor_clear_turns
-    };
-    return port;
-}
 
 static bool rmds_motor_enable(void *context)
 {
+    uint8_t hold_frame[RMDS_MAX_FRAME_LENGTH];
+    uint8_t run_frame[8];
     rmds_motor_context_t *motor = (rmds_motor_context_t *)context;
+    const uint16_t hold_centideg = (uint16_t)(
+        (uint32_t)lroundf(normalize_degrees(motor->mechanical_angle_deg) * 100.0f) %
+        36000u);
 
+    if (!motor->mechanical_angle_valid || motor->max_speed_centidegps == 0u) {
+        return false;
+    }
     motor->feedback_request_count = 0u;
-    return true;
+    if (!send_rmds_frame(
+            motor, hold_frame,
+            rmds_build_single_turn_position(
+                motor->motor_id, hold_centideg, motor->max_speed_centidegps,
+                ARM_RMDS_POSITIVE_DIRECTION_CODE, hold_frame,
+                sizeof(hold_frame)))) {
+        return false;
+    }
+    wait_ms(ARM_RS485_RESPONSE_GUARD_MS);
+    return send_rmds_frame(
+        motor, run_frame,
+        rmds_build_simple(motor->motor_id, RMDS_COMMAND_MOTOR_RUN,
+                          run_frame, sizeof(run_frame)));
 }
 
 static bool rmds_motor_disable(void *context)
@@ -619,6 +482,151 @@ static bool ms4005_motor_request_angle(void *context)
            send_ms4005_frame(motor, frame);
 }
 
+static uint8_t ms4005_pid_parameter_mask(
+    ms4005_control_parameter_t parameter)
+{
+    switch (parameter) {
+    case MS4005_CONTROL_PARAMETER_POSITION_PID:
+        return 0x01u;
+    case MS4005_CONTROL_PARAMETER_SPEED_PID:
+        return 0x02u;
+    case MS4005_CONTROL_PARAMETER_CURRENT_PID:
+        return 0x04u;
+    default:
+        return 0u;
+    }
+}
+
+static const char *ms4005_pid_parameter_name(
+    ms4005_control_parameter_t parameter)
+{
+    switch (parameter) {
+    case MS4005_CONTROL_PARAMETER_POSITION_PID:
+        return "POSITION";
+    case MS4005_CONTROL_PARAMETER_SPEED_PID:
+        return "SPEED";
+    case MS4005_CONTROL_PARAMETER_CURRENT_PID:
+        return "CURRENT";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+static ms4005_control_parameter_t ms4005_command_pid_parameter(
+    arm_command_elbow_pid_loop_t loop)
+{
+    switch (loop) {
+    case ARM_COMMAND_ELBOW_PID_POSITION:
+        return MS4005_CONTROL_PARAMETER_POSITION_PID;
+    case ARM_COMMAND_ELBOW_PID_SPEED:
+        return MS4005_CONTROL_PARAMETER_SPEED_PID;
+    case ARM_COMMAND_ELBOW_PID_CURRENT:
+    default:
+        return MS4005_CONTROL_PARAMETER_CURRENT_PID;
+    }
+}
+
+static bool start_ms4005_pid_diagnostic(ms4005_motor_context_t *motor)
+{
+    static const ms4005_control_parameter_t parameters[] = {
+        MS4005_CONTROL_PARAMETER_POSITION_PID,
+        MS4005_CONTROL_PARAMETER_SPEED_PID,
+        MS4005_CONTROL_PARAMETER_CURRENT_PID
+    };
+    uint8_t frame[MS4005_CAN_FRAME_LENGTH];
+    size_t index;
+
+    ms4005_pid_diag_active = true;
+    ms4005_pid_diag_received_mask = 0u;
+    for (index = 0u; index < sizeof(parameters) / sizeof(parameters[0]); ++index) {
+        if (!ms4005_can_build_read_setting_pid(
+                parameters[index], frame, sizeof(frame)) ||
+            !send_ms4005_frame(motor, frame)) {
+            ms4005_pid_diag_active = false;
+            return false;
+        }
+        if (index + 1u < sizeof(parameters) / sizeof(parameters[0])) {
+            wait_ms(MS4005_PID_DIAG_INTERVAL_MS);
+        }
+    }
+    ms4005_pid_diag_deadline_ms =
+        bsp_time_now_ms() + MS4005_PID_DIAG_TIMEOUT_MS;
+    return true;
+}
+
+static bool ms4005_pid_operation_active(void)
+{
+    return ms4005_pid_diag_active ||
+           ms4005_pid_pending.type != MS4005_PID_PENDING_NONE;
+}
+
+static bool start_ms4005_pid_write(
+    ms4005_motor_context_t *motor,
+    ms4005_control_parameter_t parameter,
+    const ms4005_pid_parameters_t *parameters)
+{
+    uint8_t frame[MS4005_CAN_FRAME_LENGTH];
+
+    if (!ms4005_can_build_write_setting_pid(
+            parameter, parameters, frame, sizeof(frame)) ||
+        !send_ms4005_frame(motor, frame)) {
+        return false;
+    }
+    ms4005_pid_pending.type = MS4005_PID_PENDING_WRITE_ACK;
+    ms4005_pid_pending.parameter = parameter;
+    ms4005_pid_pending.expected = *parameters;
+    ms4005_pid_pending.deadline_ms =
+        bsp_time_now_ms() + MS4005_PID_DIAG_TIMEOUT_MS;
+    return true;
+}
+
+static bool start_ms4005_pid_save(ms4005_motor_context_t *motor)
+{
+    uint8_t frame[MS4005_CAN_FRAME_LENGTH];
+
+    if (!ms4005_can_build_save_settings(frame, sizeof(frame)) ||
+        !send_ms4005_frame(motor, frame)) {
+        return false;
+    }
+    ms4005_pid_pending.type = MS4005_PID_PENDING_SAVE;
+    ms4005_pid_pending.deadline_ms =
+        bsp_time_now_ms() + MS4005_PID_DIAG_TIMEOUT_MS;
+    return true;
+}
+
+static void tick_ms4005_pid_diagnostic(uint32_t now_ms)
+{
+    static const ms4005_control_parameter_t parameters[] = {
+        MS4005_CONTROL_PARAMETER_POSITION_PID,
+        MS4005_CONTROL_PARAMETER_SPEED_PID,
+        MS4005_CONTROL_PARAMETER_CURRENT_PID
+    };
+    char response[96];
+    size_t index;
+
+    if (ms4005_pid_diag_active &&
+        (int32_t)(now_ms - ms4005_pid_diag_deadline_ms) >= 0) {
+        for (index = 0u;
+             index < sizeof(parameters) / sizeof(parameters[0]); ++index) {
+            if ((ms4005_pid_diag_received_mask &
+                 ms4005_pid_parameter_mask(parameters[index])) == 0u) {
+                (void)snprintf(
+                    response, sizeof(response),
+                    "ERR ELBOW_PID_SETTING_PROTOCOL_TIMEOUT LOOP=%s\r\n",
+                    ms4005_pid_parameter_name(parameters[index]));
+                bsp_pc_write(response);
+            }
+        }
+        ms4005_pid_diag_active = false;
+    }
+
+    if (ms4005_pid_pending.type != MS4005_PID_PENDING_NONE &&
+        (int32_t)(now_ms - ms4005_pid_pending.deadline_ms) >= 0) {
+        bsp_pc_write("ERR ELBOW_PID_OPERATION_TIMEOUT\r\n");
+        ms4005_pid_pending.type = MS4005_PID_PENDING_NONE;
+    }
+}
+
 static bool ms4005_motor_set_zero(void *context)
 {
     (void)context;
@@ -725,6 +733,36 @@ static void write_motor_status(void)
     bsp_pc_write(response);
 }
 
+static void write_gravity_status(void)
+{
+    const arm_gravity_compensation_t *gravity = arm_controller_gravity(&controller);
+    char link1_gain[20];
+    char link2_gain[20];
+    char maximum_bias[20];
+    char ramp[20];
+    char applied_bias[20];
+    char response[192];
+
+    if (gravity == NULL) {
+        return;
+    }
+    format_tenths(to_tenths(gravity->link1_gain_deg), link1_gain,
+                  sizeof(link1_gain));
+    format_tenths(to_tenths(gravity->link2_gain_deg), link2_gain,
+                  sizeof(link2_gain));
+    format_tenths(to_tenths(gravity->max_bias_deg), maximum_bias,
+                  sizeof(maximum_bias));
+    format_tenths(to_tenths(gravity->ramp_deg_per_s), ramp, sizeof(ramp));
+    format_tenths(to_tenths(gravity->applied_bias_deg), applied_bias,
+                  sizeof(applied_bias));
+    (void)snprintf(response, sizeof(response),
+                   "GRAVITY STATUS ENABLED=%u K1=%s K2=%s MAX=%s RAMP=%s "
+                   "SIGN=%d BIAS=%s\r\n",
+                   gravity->enabled ? 1u : 0u, link1_gain, link2_gain,
+                   maximum_bias, ramp, (int)gravity->sign, applied_bias);
+    bsp_pc_write(response);
+}
+
 static void write_wrist_status(void)
 {
     char angle[20];
@@ -767,6 +805,7 @@ static void write_status(void)
                     elbow_motor.mechanical_angle_valid ? 1u : 0u, elbow_raw);
     bsp_pc_write(response);
     write_motor_status();
+    write_gravity_status();
     write_wrist_status();
 }
 
@@ -865,239 +904,6 @@ static void write_magnet_status(void)
     bsp_pc_write(response);
 }
 
-static f32c_motor_context_t *command_motor(arm_command_joint_t joint)
-{
-    (void)joint;
-    return NULL;
-}
-
-static const char *command_joint_name(arm_command_joint_t joint)
-{
-    return joint == ARM_COMMAND_JOINT_SHOULDER ? "SHOULDER" : "ELBOW";
-}
-
-static const char *motor_joint_name(const f32c_motor_context_t *motor)
-{
-    return motor->bus == BSP_MOTOR_SHOULDER ? "SHOULDER" : "ELBOW";
-}
-
-static f32c_pid_field_t command_pid_field(arm_command_pid_field_t field)
-{
-    return (f32c_pid_field_t)field;
-}
-
-static const char *pid_field_name(f32c_pid_field_t field)
-{
-    static const char *const names[] = {
-        "SPEED_KP", "SPEED_KI", "POSITION_KP", "POSITION_KI"
-    };
-
-    if ((unsigned int)field >= (sizeof(names) / sizeof(names[0]))) {
-        return "UNKNOWN";
-    }
-    return names[field];
-}
-
-static uint8_t pid_parameter_value(const f32c_parameters_t *parameters,
-                                   f32c_pid_field_t field)
-{
-    switch (field) {
-    case F32C_PID_SPEED_KP:
-        return parameters->speed_kp;
-    case F32C_PID_SPEED_KI:
-        return parameters->speed_ki;
-    case F32C_PID_POSITION_KP:
-        return parameters->position_kp;
-    case F32C_PID_POSITION_KI:
-        return parameters->position_ki;
-    default:
-        return 0u;
-    }
-}
-
-static bool request_pid_parameters(f32c_motor_context_t *motor)
-{
-    uint8_t frame[8];
-
-    return send_frame(motor, frame,
-                      f32c_build_parameters_request(F32C_PARAMETER_READ_ADDRESS,
-                                                     frame, sizeof(frame)));
-}
-
-static void discard_pending_motor_frame(f32c_motor_context_t *motor)
-{
-    uint8_t frame[MOTOR_FRAME_MAX];
-    size_t length;
-
-    while (bsp_motor_take_frame(motor->bus, frame, sizeof(frame), &length)) {
-    }
-}
-
-static bool begin_pid_set(f32c_motor_context_t *motor, f32c_pid_field_t field,
-                          uint8_t expected_value)
-{
-    pid_pending_t *pending = &pid_pending[(unsigned int)motor->bus];
-
-    if (pending->type != PID_PENDING_NONE) {
-        return false;
-    }
-    pending->type = PID_PENDING_SET;
-    pending->field = field;
-    pending->expected_value = expected_value;
-    pending->verify_attempts = 1u;
-    pending->write_address_index = 0u;
-    pending->deadline_ms = 0u;
-    return true;
-}
-
-static uint8_t pid_write_address(const f32c_motor_context_t *motor,
-                                 uint8_t address_index)
-{
-    static const uint8_t fallback_addresses[] = {0x00u, 0xFFu};
-
-    if (address_index == 0u) {
-        return motor->motor_id;
-    }
-    if (address_index <= sizeof(fallback_addresses)) {
-        return fallback_addresses[address_index - 1u];
-    }
-    return motor->motor_id;
-}
-
-static bool send_pid_write(f32c_motor_context_t *motor, pid_pending_t *pending)
-{
-    uint8_t frame[8];
-
-    wait_ms(ARM_PID_BUS_QUIET_MS);
-    refresh_feedback_deadlines();
-    discard_pending_motor_frame(motor);
-    return send_frame_delayed(
-        motor, frame,
-        f32c_build_pid(pid_write_address(motor, pending->write_address_index),
-                       pending->field, pending->expected_value,
-                       frame, sizeof(frame)),
-        ARM_F32C_COMMAND_DELAY_MS);
-}
-
-static bool start_pid_read(f32c_motor_context_t *motor, pid_pending_type_t type,
-                           f32c_pid_field_t field, uint8_t expected_value,
-                           uint32_t now_ms)
-{
-    pid_pending_t *pending = &pid_pending[(unsigned int)motor->bus];
-
-    if (pending->type != PID_PENDING_NONE) {
-        return false;
-    }
-    pending->type = type;
-    pending->field = field;
-    pending->expected_value = expected_value;
-    pending->verify_attempts = type == PID_PENDING_SET ? 1u : 0u;
-    pending->deadline_ms = now_ms + ARM_PID_RESPONSE_TIMEOUT_MS;
-    if (!request_pid_parameters(motor)) {
-        pending->type = PID_PENDING_NONE;
-        return false;
-    }
-    return true;
-}
-
-static void write_pid_parameters(const f32c_motor_context_t *motor,
-                                 const f32c_parameters_t *parameters)
-{
-    char response[RESPONSE_MAX];
-
-    (void)snprintf(response, sizeof(response),
-                   "PID JOINT=%s SPEED_KP=%u SPEED_KI=%u "
-                   "POSITION_KP=%u POSITION_KI=%u\r\n",
-                   motor_joint_name(motor),
-                   (unsigned int)parameters->speed_kp,
-                   (unsigned int)parameters->speed_ki,
-                   (unsigned int)parameters->position_kp,
-                   (unsigned int)parameters->position_ki);
-    bsp_pc_write(response);
-}
-
-static void handle_pid_parameters(f32c_motor_context_t *motor,
-                                  const f32c_parameters_t *parameters)
-{
-    const uint32_t now_ms = bsp_time_now_ms();
-    char response[RESPONSE_MAX];
-    pid_pending_t *pending = &pid_pending[(unsigned int)motor->bus];
-    const uint8_t actual_value = pid_parameter_value(parameters, pending->field);
-
-    refresh_feedback_deadlines();
-    write_pid_parameters(motor, parameters);
-    if (pending->type == PID_PENDING_SET) {
-        if (actual_value == pending->expected_value) {
-            (void)snprintf(response, sizeof(response),
-                           "OK PID_APPLIED JOINT=%s FIELD=%s VALUE=%u\r\n",
-                           motor_joint_name(motor), pid_field_name(pending->field),
-                           (unsigned int)actual_value);
-        }
-        else if (pending->verify_attempts < ARM_PID_VERIFY_MAX_ATTEMPTS) {
-            ++pending->verify_attempts;
-            wait_ms(ARM_PID_VERIFY_RETRY_MS);
-            refresh_feedback_deadlines();
-            if (request_pid_parameters(motor)) {
-                pending->deadline_ms = now_ms + ARM_PID_VERIFY_RETRY_MS +
-                                       ARM_PID_RESPONSE_TIMEOUT_MS;
-                return;
-            }
-            bsp_pc_write("ERR MOTOR_IO\r\n");
-            pending->type = PID_PENDING_NONE;
-            return;
-        }
-        else if (pending->write_address_index < 2u) {
-            ++pending->write_address_index;
-            pending->verify_attempts = 1u;
-            if (send_pid_write(motor, pending) && request_pid_parameters(motor)) {
-                (void)snprintf(response, sizeof(response),
-                               "OK PID_RETRYING_ADDRESS JOINT=%s ADDRESS=%u\r\n",
-                               motor_joint_name(motor),
-                               (unsigned int)pid_write_address(
-                                   motor, pending->write_address_index));
-                bsp_pc_write(response);
-                pending->deadline_ms = bsp_time_now_ms() +
-                                       ARM_PID_RESPONSE_TIMEOUT_MS;
-                return;
-            }
-            bsp_pc_write("ERR MOTOR_IO\r\n");
-            pending->type = PID_PENDING_NONE;
-            return;
-        }
-        else {
-            (void)snprintf(response, sizeof(response),
-                           "ERR PID_VERIFY_FAILED JOINT=%s FIELD=%s "
-                           "EXPECTED=%u ACTUAL=%u\r\n",
-                           motor_joint_name(motor), pid_field_name(pending->field),
-                           (unsigned int)pending->expected_value,
-                           (unsigned int)actual_value);
-        }
-        bsp_pc_write(response);
-    }
-    pending->type = PID_PENDING_NONE;
-}
-
-static void tick_pid_timeouts(uint32_t now_ms)
-{
-    unsigned int index;
-    char response[96];
-
-    for (index = 0u; index < 2u; ++index) {
-        if (pid_pending[index].type != PID_PENDING_NONE) {
-            controller.feedback_ms[index] = now_ms;
-        }
-        if (pid_pending[index].type != PID_PENDING_NONE &&
-            (int32_t)(now_ms - pid_pending[index].deadline_ms) >= 0) {
-            (void)snprintf(response, sizeof(response),
-                           "ERR PID_TIMEOUT JOINT=%s\r\n",
-                           index == (unsigned int)BSP_MOTOR_SHOULDER ?
-                           "SHOULDER" : "ELBOW");
-            bsp_pc_write(response);
-            pid_pending[index].type = PID_PENDING_NONE;
-            refresh_feedback_deadlines();
-        }
-    }
-}
 
 static void handle_command(const arm_command_t *command, uint32_t now_ms)
 {
@@ -1189,15 +995,6 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
         }
         write_status();
         break;
-    case ARM_COMMAND_PID_GET:
-        bsp_pc_write("ERR PID_UNSUPPORTED\r\n");
-        break;
-    case ARM_COMMAND_PID_SET:
-        bsp_pc_write("ERR PID_UNSUPPORTED\r\n");
-        break;
-    case ARM_COMMAND_PID_SAVE:
-        bsp_pc_write("ERR PID_UNSUPPORTED\r\n");
-        break;
     case ARM_COMMAND_MOTOR_DIAG_SHOULDER_PID:
         if (rmds_motor_request_diagnostic(&shoulder_motor,
                                           RMDS_COMMAND_READ_PID)) {
@@ -1225,9 +1022,23 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
             bsp_pc_write("ERR RMD_DIAG_IO\r\n");
         }
         break;
+    case ARM_COMMAND_MOTOR_DIAG_ELBOW_PID:
+        if (ms4005_pid_operation_active()) {
+            bsp_pc_write("ERR ELBOW_PID_DIAG_BUSY\r\n");
+        }
+        else if (start_ms4005_pid_diagnostic(&elbow_motor)) {
+            bsp_pc_write("OK MS4005_PID_DIAG_REQUEST\r\n");
+        }
+        else {
+            bsp_pc_write("ERR MS4005_PID_DIAG_IO\r\n");
+        }
+        break;
     case ARM_COMMAND_MOTOR_TUNE_SHOULDER_RAM:
-        if (rmds_motor_set_pid(&shoulder_motor, RMDS_COMMAND_WRITE_PID_RAM,
-                               command->motor_pid_values)) {
+        if (!arm_controller_pid_tuning_allowed(&controller)) {
+            bsp_pc_write("ERR PID_REQUIRES_DISABLED\r\n");
+        }
+        else if (rmds_motor_set_pid(&shoulder_motor, RMDS_COMMAND_WRITE_PID_RAM,
+                                    command->motor_pid_values)) {
             bsp_pc_write("OK RMD_PID_RAM_SENT\r\n");
         }
         else {
@@ -1235,13 +1046,93 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
         }
         break;
     case ARM_COMMAND_MOTOR_TUNE_SHOULDER_ROM:
-        if (rmds_motor_set_pid(&shoulder_motor, RMDS_COMMAND_WRITE_PID_ROM,
-                               command->motor_pid_values)) {
+        if (!arm_controller_pid_tuning_allowed(&controller)) {
+            bsp_pc_write("ERR PID_REQUIRES_DISABLED\r\n");
+        }
+        else if (rmds_motor_set_pid(&shoulder_motor, RMDS_COMMAND_WRITE_PID_ROM,
+                                    command->motor_pid_values)) {
             bsp_pc_write("OK RMD_PID_ROM_SENT\r\n");
         }
         else {
             bsp_pc_write("ERR RMD_PID_IO\r\n");
         }
+        break;
+    case ARM_COMMAND_MOTOR_TUNE_ELBOW_RAM:
+    {
+        const ms4005_pid_parameters_t parameters = {
+            command->elbow_pid_values[0],
+            command->elbow_pid_values[1],
+            command->elbow_pid_values[2]
+        };
+        if (!arm_controller_pid_tuning_allowed(&controller)) {
+            bsp_pc_write("ERR PID_REQUIRES_DISABLED\r\n");
+        }
+        else if (ms4005_pid_operation_active()) {
+            bsp_pc_write("ERR ELBOW_PID_BUSY\r\n");
+        }
+        else if (start_ms4005_pid_write(
+                     &elbow_motor,
+                     ms4005_command_pid_parameter(command->elbow_pid_loop),
+                     &parameters)) {
+            bsp_pc_write("OK ELBOW_PID_WRITE_SENT\r\n");
+        }
+        else {
+            bsp_pc_write("ERR ELBOW_PID_IO\r\n");
+        }
+        break;
+    }
+    case ARM_COMMAND_MOTOR_TUNE_ELBOW_SAVE:
+        if (!arm_controller_pid_tuning_allowed(&controller)) {
+            bsp_pc_write("ERR PID_REQUIRES_DISABLED\r\n");
+        }
+        else if (ms4005_pid_operation_active()) {
+            bsp_pc_write("ERR ELBOW_PID_BUSY\r\n");
+        }
+        else if (start_ms4005_pid_save(&elbow_motor)) {
+            bsp_pc_write("OK ELBOW_PID_SAVE_SENT\r\n");
+        }
+        else {
+            bsp_pc_write("ERR ELBOW_PID_IO\r\n");
+        }
+        break;
+    case ARM_COMMAND_GRAVITY_STATUS:
+        write_gravity_status();
+        break;
+    case ARM_COMMAND_GRAVITY_ON:
+        result = arm_controller_gravity_set_enabled(&controller, true, now_ms);
+        if (result == ARM_RESULT_OK) {
+            bsp_pc_write("OK GRAVITY_ON\r\n");
+        }
+        else {
+            bsp_pc_write("ERR GRAVITY_REQUIRES_DISABLED\r\n");
+        }
+        write_gravity_status();
+        break;
+    case ARM_COMMAND_GRAVITY_OFF:
+        result = arm_controller_gravity_set_enabled(&controller, false, now_ms);
+        if (result == ARM_RESULT_OK) {
+            bsp_pc_write("OK GRAVITY_OFF\r\n");
+        }
+        else {
+            bsp_pc_write("ERR GRAVITY_REQUIRES_DISABLED\r\n");
+        }
+        write_gravity_status();
+        break;
+    case ARM_COMMAND_GRAVITY_SET:
+        result = arm_controller_gravity_configure(
+            &controller, command->gravity_link1_gain_deg,
+            command->gravity_link2_gain_deg, command->gravity_max_bias_deg,
+            command->gravity_ramp_deg_per_s, command->gravity_sign);
+        if (result == ARM_RESULT_OK) {
+            bsp_pc_write("OK GRAVITY_SET_RAM\r\n");
+        }
+        else if (arm_controller_state(&controller) != ARM_STATE_DISABLED) {
+            bsp_pc_write("ERR GRAVITY_REQUIRES_DISABLED\r\n");
+        }
+        else {
+            bsp_pc_write("ERR GRAVITY_PARAMETER_RANGE\r\n");
+        }
+        write_gravity_status();
         break;
     case ARM_COMMAND_LIFT_UP:
     {
@@ -1401,6 +1292,8 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
                      "LIFT UP|DOWN|HOME|STOP|STATUS | "
                      "LIFT HEIGHT MM | MAGNET ON|OFF|STATUS | "
                      "WRIST ANGLE DEG | WRIST CENTER | WRIST STATUS | "
+                      "MOTOR DIAG ELBOW PID | "
+                     "GRAVITY STATUS|ON|OFF | GRAVITY SET K1 K2 MAX RAMP SIGN | "
                      "PAPER CALIBRATION START|STATUS|SAVE|CLEAR | "
                      "PAPER CAPTURE LB|RB|RT|LT | PAPER GOTO X Y | HELP\r\n");
         break;
@@ -1425,52 +1318,6 @@ static void handle_pc_lines(uint32_t now_ms)
     }
 }
 
-static void handle_f32c_motor_frames(f32c_motor_context_t *motor,
-                                     arm_joint_t joint, uint32_t now_ms)
-{
-    uint8_t frame[MOTOR_FRAME_MAX];
-    size_t length;
-    size_t offset;
-    f32c_feedback_t feedback;
-    f32c_parameters_t parameters;
-
-    while (bsp_motor_take_frame(motor->bus, frame, sizeof(frame), &length)) {
-        if (f32c_parse_parameters(frame, length, &parameters) &&
-            parameters.motor_id == motor->motor_id && pid_operation_active(motor)) {
-            handle_pid_parameters(motor, &parameters);
-        }
-        else {
-            offset = 0u;
-            while (offset < length) {
-                if (f32c_parse_feedback_at(frame, length, offset, &feedback)) {
-                    if (feedback.motor_id == motor->motor_id) {
-                        const float motor_angle_deg = (float)feedback.value / 10.0f;
-
-                        if (feedback.type == F32C_FEEDBACK_TOTAL_ANGLE) {
-                            motor->total_angle_deg = motor_angle_deg;
-                            motor->total_angle_valid = true;
-                        }
-                        else if (feedback.type == F32C_FEEDBACK_MECHANICAL_ANGLE) {
-                            motor->mechanical_angle_deg = normalize_degrees(motor_angle_deg);
-                            motor->mechanical_angle_ms = now_ms;
-                            motor->mechanical_angle_valid = true;
-                            if (calibration_state != ARM_CALIBRATION_NONE) {
-                                const float joint_angle_deg = joint_angle_from_motor(
-                                    joint, motor->mechanical_angle_deg,
-                                    motor->zero_offset_deg, motor->direction);
-                                arm_controller_on_angle(&controller, joint, joint_angle_deg, now_ms);
-                            }
-                        }
-                    }
-                    offset += 9u;
-                }
-                else {
-                    ++offset;
-                }
-            }
-        }
-    }
-}
 
 static void handle_rmds_motor_frames(rmds_motor_context_t *motor,
                                      arm_joint_t joint, uint32_t now_ms)
@@ -1573,6 +1420,11 @@ static void handle_rmds_motor_frames(rmds_motor_context_t *motor,
 static void handle_ms4005_motor_frames(ms4005_motor_context_t *motor,
                                        arm_joint_t joint, uint32_t now_ms)
 {
+    static const ms4005_control_parameter_t pid_parameters[] = {
+        MS4005_CONTROL_PARAMETER_POSITION_PID,
+        MS4005_CONTROL_PARAMETER_SPEED_PID,
+        MS4005_CONTROL_PARAMETER_CURRENT_PID
+    };
     bsp_can_frame_t frame;
     int64_t total_angle_centideg;
     int8_t temperature_c;
@@ -1580,9 +1432,100 @@ static void handle_ms4005_motor_frames(ms4005_motor_context_t *motor,
     int16_t bus_current_centiamps;
     uint8_t motor_state;
     uint8_t error_state;
+    ms4005_pid_parameters_t pid;
+    uint8_t request[MS4005_CAN_FRAME_LENGTH];
+    size_t index;
+    char response[112];
 
     while (bsp_can_take_frame(&frame)) {
         if (frame.standard_id != ms4005_can_standard_id(motor->motor_id)) {
+            continue;
+        }
+        if (frame.data[0] == 0x44u && frame.data[1] == 0x05u) {
+            if (ms4005_pid_pending.type == MS4005_PID_PENDING_SAVE) {
+                bsp_pc_write(ms4005_can_parse_save_settings(
+                                 frame.data, sizeof(frame.data)) ?
+                             "OK ELBOW_PID_SAVED\r\n" :
+                             "ERR ELBOW_PID_SAVE_FAILED\r\n");
+                ms4005_pid_pending.type = MS4005_PID_PENDING_NONE;
+            }
+            continue;
+        }
+        for (index = 0u;
+             index < sizeof(pid_parameters) / sizeof(pid_parameters[0]);
+             ++index) {
+            if (ms4005_can_parse_write_setting_pid(
+                    frame.data, sizeof(frame.data), pid_parameters[index], &pid)) {
+                if (ms4005_pid_pending.type == MS4005_PID_PENDING_WRITE_ACK &&
+                    ms4005_pid_pending.parameter == pid_parameters[index]) {
+                    if (pid.kp != ms4005_pid_pending.expected.kp ||
+                        pid.ki != ms4005_pid_pending.expected.ki ||
+                        pid.kd != ms4005_pid_pending.expected.kd) {
+                        bsp_pc_write("ERR ELBOW_PID_WRITE_VERIFY_FAILED\r\n");
+                        ms4005_pid_pending.type = MS4005_PID_PENDING_NONE;
+                    }
+                    else if (ms4005_can_build_read_setting_pid(
+                                 pid_parameters[index], request, sizeof(request)) &&
+                             send_ms4005_frame(motor, request)) {
+                        ms4005_pid_pending.type = MS4005_PID_PENDING_READBACK;
+                        ms4005_pid_pending.deadline_ms =
+                            now_ms + MS4005_PID_DIAG_TIMEOUT_MS;
+                    }
+                    else {
+                        bsp_pc_write("ERR ELBOW_PID_IO\r\n");
+                        ms4005_pid_pending.type = MS4005_PID_PENDING_NONE;
+                    }
+                }
+                break;
+            }
+        }
+        if (index < sizeof(pid_parameters) / sizeof(pid_parameters[0])) {
+            continue;
+        }
+        for (index = 0u;
+             index < sizeof(pid_parameters) / sizeof(pid_parameters[0]);
+             ++index) {
+            if (ms4005_can_parse_setting_pid(
+                    frame.data, sizeof(frame.data), pid_parameters[index], &pid)) {
+                if (ms4005_pid_diag_active) {
+                    ms4005_pid_diag_received_mask |=
+                        ms4005_pid_parameter_mask(pid_parameters[index]);
+                    (void)snprintf(
+                        response, sizeof(response),
+                        "ELBOW PID LOOP=%s KP=%u KI=%u KD=%u\r\n",
+                        ms4005_pid_parameter_name(pid_parameters[index]),
+                        (unsigned int)pid.kp, (unsigned int)pid.ki,
+                        (unsigned int)pid.kd);
+                    bsp_pc_write(response);
+                    if (ms4005_pid_diag_received_mask ==
+                        MS4005_PID_DIAG_ALL_MASK) {
+                        bsp_pc_write("OK ELBOW_PID_PROTOCOL=SETTING\r\n");
+                        ms4005_pid_diag_active = false;
+                    }
+                }
+                else if (ms4005_pid_pending.type ==
+                             MS4005_PID_PENDING_READBACK &&
+                         ms4005_pid_pending.parameter == pid_parameters[index]) {
+                    if (pid.kp == ms4005_pid_pending.expected.kp &&
+                        pid.ki == ms4005_pid_pending.expected.ki &&
+                        pid.kd == ms4005_pid_pending.expected.kd) {
+                        (void)snprintf(
+                            response, sizeof(response),
+                            "OK ELBOW_PID_APPLIED LOOP=%s KP=%u KI=%u KD=%u\r\n",
+                            ms4005_pid_parameter_name(pid_parameters[index]),
+                            (unsigned int)pid.kp, (unsigned int)pid.ki,
+                            (unsigned int)pid.kd);
+                        bsp_pc_write(response);
+                    }
+                    else {
+                        bsp_pc_write("ERR ELBOW_PID_READBACK_FAILED\r\n");
+                    }
+                    ms4005_pid_pending.type = MS4005_PID_PENDING_NONE;
+                }
+                break;
+            }
+        }
+        if (index < sizeof(pid_parameters) / sizeof(pid_parameters[0])) {
             continue;
         }
         if (ms4005_can_parse_multi_turn_angle(
@@ -1667,6 +1610,7 @@ int main(void)
         paper_runtime_handle_vision(now_ms);
         handle_rmds_motor_frames(&shoulder_motor, ARM_JOINT_SHOULDER, now_ms);
         handle_ms4005_motor_frames(&elbow_motor, ARM_JOINT_ELBOW, now_ms);
+        tick_ms4005_pid_diagnostic(now_ms);
         before = arm_controller_state(&controller);
         arm_controller_tick(&controller, now_ms);
         lift_was_active = lift_controller.output_enabled;

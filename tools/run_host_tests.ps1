@@ -23,6 +23,13 @@ $targets = @(
         )
     }
     @{
+        Name = 'gravity_compensation'
+        Sources = @(
+            'tests\host\test_gravity_compensation.c'
+            'firmware\App\Src\gravity_compensation.c'
+        )
+    }
+    @{
         Name = 'command_parser'
         Sources = @(
             'tests\host\test_command_parser.c'
@@ -76,6 +83,7 @@ $targets = @(
             'tests\host\test_arm_controller.c'
             'firmware\App\Src\arm_controller.c'
             'firmware\App\Src\arm_kinematics.c'
+            'firmware\App\Src\gravity_compensation.c'
         )
     }
     @{
@@ -159,3 +167,5 @@ foreach ($target in $targets) {
         throw "Host test failed for $($target.Name) with exit code $LASTEXITCODE"
     }
 }
+
+& (Join-Path $repoRoot 'tests\host\test_rmds_enable_sequence.ps1')
