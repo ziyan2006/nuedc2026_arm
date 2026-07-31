@@ -18,6 +18,11 @@ typedef enum {
     ARM_COMMAND_PID_GET,
     ARM_COMMAND_PID_SET,
     ARM_COMMAND_PID_SAVE,
+    ARM_COMMAND_MOTOR_DIAG_SHOULDER_PID,
+    ARM_COMMAND_MOTOR_DIAG_SHOULDER_ACCEL,
+    ARM_COMMAND_MOTOR_DIAG_SHOULDER_STATUS,
+    ARM_COMMAND_MOTOR_TUNE_SHOULDER_RAM,
+    ARM_COMMAND_MOTOR_TUNE_SHOULDER_ROM,
     ARM_COMMAND_LIFT_UP,
     ARM_COMMAND_LIFT_DOWN,
     ARM_COMMAND_LIFT_HOME,
@@ -68,6 +73,7 @@ typedef struct {
     arm_command_joint_t joint;
     arm_command_pid_field_t pid_field;
     uint8_t pid_value;
+    uint8_t motor_pid_values[6];
     float lift_height_mm;
     float wrist_angle_deg;
     arm_command_paper_corner_t paper_corner;

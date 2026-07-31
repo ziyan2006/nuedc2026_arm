@@ -239,8 +239,8 @@
           <li>所有 UART 都是 <strong>3.3 V TTL</strong>，不能直接接 5 V 逻辑电平。</li>
         </ul>
         <h3>关节总线、步进与腕部</h3>
-        <p>肩部 RMD-S-5005 使用 RS485 V1.62 协议，电机 ID 为 <code>1</code>（三位拨码均为 OFF）。XY-485 使用 <code>3.3 V</code> 供电并自动收发：<code>VCC → 3.3 V</code>、<code>GND → GND</code>、<code>RXD → PA2</code>、<code>TXD → PA3</code>、<code>A → 485A</code>、<code>B → 485B</code>。RMD 的 <code>AUX1/AUX2</code> 悬空。固件使用 <code>0x92</code>/<code>0x94</code> 读取角度，使用 <code>0xA4</code> 多圈位置闭环。</p>
-        <p>PD42S1 TTL 光耦版采用共阳、低有效接线：<code>COM → 3.3 V</code>、<code>PA0 → STEP</code>、<code>PA1 → DIR</code>、<code>PA4 → EN</code>，并与 MCU 共地。当前无外接限位，<code>PA5/PA6</code> 未启用。丝杆导程 <code>4 mm</code>、行程 <code>50 mm</code>，16 细分时全行程为 <code>40000</code> 脉冲（<code>800 pulses/mm</code>）；自动范围为 <code>4000～40000</code> 脉冲，<code>4000</code> 脉冲距物理最低端 <code>5 mm</code>。固件使用起止 <code>1 kHz</code>、中段 <code>8 kHz</code>、<code>750 ms</code> 线性加减速。每次上电后先在失能状态人工放到最高点，再执行 <code>LIFT REFERENCE TOP</code>；端点互锁后，最高点只能下降到安全最低点，安全最低点只能上升到最高点。</p>
+        <p>肩部 RMD-S-5005 使用 RS485 V1.62 协议，电机 ID 为 <code>1</code>（三位拨码均为 OFF）。XY-485 使用 <code>3.3 V</code> 供电并自动收发：<code>VCC → 3.3 V</code>、<code>GND → GND</code>、<code>RXD → PA2</code>、<code>TXD → PA3</code>、<code>A → 485A</code>、<code>B → 485B</code>。RMD 的 <code>AUX1/AUX2</code> 悬空。固件使用 <code>0x92</code>/<code>0x94</code> 读取角度，使用 <code>0xA4</code> 多圈位置闭环。当前肩部实机稳定参数为 <code>ANGLE_KP=40</code>、<code>ANGLE_KI=0</code>、<code>SPEED_KP=20</code>、<code>SPEED_KI=5</code>、<code>IQ_KP=0</code>、<code>IQ_KI=0</code>。</p>
+        <p>PD42S1 TTL 光耦版采用共阳、低有效接线：<code>COM → 3.3 V</code>、<code>PA0 → STEP</code>、<code>PA1 → DIR</code>、<code>PA4 → EN</code>，并与 MCU 共地。当前无外接限位，<code>PA5/PA6</code> 未启用。丝杆导程 <code>4 mm</code>、行程 <code>50 mm</code>，16 细分时全行程为 <code>40000</code> 脉冲（<code>800 pulses/mm</code>）；自动范围为 <code>13600～40000</code> 脉冲，对应从最高点下降 <code>33 mm</code>，最低自动位置距物理最低端保留 <code>17 mm</code>。固件使用起止 <code>1 kHz</code>、中段 <code>8 kHz</code>、<code>750 ms</code> 线性加减速。每次上电后先在失能状态人工放到最高点，再执行 <code>LIFT REFERENCE TOP</code>；端点互锁后，最高点只能下降到安全最低点，安全最低点只能上升到最高点。</p>
         <p>肘部 MS4005 V3 经 <code>SN65HVD230</code> 连接：<code>PA12 → TXD/D</code>、<code>PA11 ← RXD/R</code>、收发器 <code>CANH/CANL → 电机 H/L</code>。CAN 为 <code>1 Mbps</code>、电机 ID 为 <code>1</code>；总线保持公共地，并且仅在两端保留两个 <code>120 Ω</code> 终端。腕部舵机信号线接 <code>PA8</code>，电源使用独立 <code>5～6 V</code>，地线与 STM32 共地。</p>
         <p>MaixCAM2 使用独立的 USART3：<code>PB10 / TX → Maix RX</code>、<code>PB11 / RX ← Maix TX</code>，通信参数为 <code>115200 8N1</code>、3.3 V TTL。该接口不与网页 USART1 共用，视觉模块应独立供电并与 STM32 共地。</p>
       </section>
@@ -268,7 +268,7 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
           <li>点击“使能”，等待 <code>OK ENABLED</code>；点击工作空间选择目标，在浮动确认面板中确认后才会发送移动命令。</li>
           <li>升降卡片先在失能状态手动置顶并点击“确认已在最高点”；随后可执行“升至最高点”或“降至最低点”。停止、失能或重启后必须重新确认。</li>
         </ol>
-        <div class="callout ok"><strong>升降安全状态：</strong>上电时步进驱动保持失能且没有参考；确认最高点后仅在 <code>4000～40000</code> 脉冲软行程内运动，其中最低自动位置距物理最低端 <code>5 mm</code>。该软行程不替代机械限位，必须保留安全空间。</div>
+        <div class="callout ok"><strong>升降安全状态：</strong>上电时步进驱动保持失能且没有参考；确认最高点后仅在 <code>13600～40000</code> 脉冲软行程内运动，对应自动下降行程 <code>33 mm</code>，最低自动位置距物理最低端 <code>17 mm</code>。该软行程不替代机械限位，必须保留安全空间。</div>
       </section>
 
       <section id="protocol">
@@ -302,7 +302,7 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
               <tr><td>ZERO SAVE</td><td>当前为临时标定</td><td>将临时偏置写入 STM32 Flash；回复 <code>OK CALIBRATION_SAVED</code>，后续上电自动恢复。</td></tr>
               <tr><td>ZERO PREPARE / ZERO CONFIRM</td><td>兼容旧脚本</td><td>仍可两步创建临时标定，但不再向电机发送置零或清圈命令。</td></tr>
               <tr><td>LIFT REFERENCE TOP</td><td>升降静止</td><td>确认人工放置的最高点，位置置为 <code>40000</code> 脉冲。</td></tr>
-              <tr><td>LIFT GO TOP / LIFT GO BOTTOM</td><td>已确认最高点参考，且位于相反端点</td><td>在 <code>4000</code> 与 <code>40000</code> 脉冲之间自动运动；<code>4000</code> 预留最低端 5 mm，使用 1 kHz～8 kHz 梯形加减速。</td></tr>
+              <tr><td>LIFT GO TOP / LIFT GO BOTTOM</td><td>已确认最高点参考，且位于相反端点</td><td>在 <code>13600</code> 与 <code>40000</code> 脉冲之间自动运动；自动下降 <code>33 mm</code>，最低端预留 <code>17 mm</code>，使用 1 kHz～8 kHz 梯形加减速。</td></tr>
               <tr><td>LIFT STOP / LIFT STATUS</td><td>任意</td><td>立即停止、失能并清除参考 / 查询参考、端点、目标、脉冲位置与实时频率。</td></tr>
               <tr><td>MAGNET ON / MAGNET OFF</td><td>任意</td><td>令 PB5 高/低电平，返回电磁铁状态行。</td></tr>
                <tr><td>MAGNET STATUS</td><td>任意</td><td>查询电磁铁状态。</td></tr>
@@ -314,6 +314,9 @@ pwsh -NoProfile -File tools\build_cubeide.ps1 -Configuration Release</code></pre
                <tr><td>PAPER CALIBRATION STATUS / SAVE / CLEAR</td><td>按操作要求</td><td>查询拟合、写入 Flash 或清除纸面标定。</td></tr>
                <tr><td>PAPER GOTO &lt;X_MM&gt; &lt;Y_MM&gt;</td><td>READY 且 A4 标定有效</td><td>将纸面毫米坐标映射为机械臂坐标并执行平面移动。</td></tr>
                <tr><td>PID GET/SET/SAVE ...</td><td>任意</td><td>仅保留旧语法兼容，当前统一返回 <code>ERR PID_UNSUPPORTED</code>。</td></tr>
+               <tr><td>MOTOR DIAG SHOULDER PID / ACCEL / STATUS</td><td>维护调试</td><td>读取肩部 RMD PID、加速度或运动状态。</td></tr>
+               <tr><td>MOTOR TUNE SHOULDER &lt;6 个 PID 值&gt;</td><td>维护调试</td><td>使用 <code>0x31</code> 仅写入 RMD RAM，断电后恢复电机原值。</td></tr>
+               <tr><td>MOTOR TUNE SAVE SHOULDER &lt;6 个 PID 值&gt; CONFIRM</td><td>明确确认参数正确</td><td>使用 <code>0x32</code> 写入 RMD ROM；当前实机值为 <code>40 0 20 5 0 0</code>，写入后应再次读取核对。</td></tr>
                <tr><td>HELP</td><td>任意</td><td>返回固件支持命令的简表。</td></tr>
             </tbody>
           </table>

@@ -172,7 +172,7 @@ function liftStatusText() {
   const endpoint = state.lift.endpoint === 'TOP'
     ? '当前在最高点'
     : state.lift.endpoint === 'BOTTOM'
-      ? '当前在安全最低点（预留 5 mm）'
+      ? '当前在安全最低点（预留 17 mm）'
       : '端点未知或正在运行';
   const position = Number.isFinite(state.lift.positionSteps)
     ? '位置 ' + state.lift.positionSteps + ' 脉冲'

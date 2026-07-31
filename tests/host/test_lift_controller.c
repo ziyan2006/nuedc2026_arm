@@ -5,6 +5,8 @@ int main(void)
 {
     lift_controller_t controller;
 
+    ASSERT_EQ_INT(13600, LIFT_STEPPER_SAFE_BOTTOM_STEPS);
+
     lift_controller_init(&controller, 100u, false);
     ASSERT_EQ_INT(LIFT_MOTION_STOPPED, controller.motion);
     ASSERT_TRUE(!controller.output_enabled);

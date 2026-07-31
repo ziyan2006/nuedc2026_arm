@@ -95,11 +95,11 @@
 | `A` | RMD `485A` |
 | `B` | RMD `485B` |
 
-RMD 资料采用 RS485 V1.62 帧格式：`0x3E | CMD | ID | DATA_LENGTH | HEADER_SUM | DATA... | DATA_SUM`。固件读取 `0x92` 多圈角度和 `0x94` 单圈角度，位置控制使用 `0xA4` 多圈位置闭环，失能使用 `0x80`，运行恢复使用 `0x88`。`AUX1/AUX2` 不参与通信，保持悬空。
+RMD 资料采用 RS485 V1.62 帧格式：`0x3E | CMD | ID | DATA_LENGTH | HEADER_SUM | DATA... | DATA_SUM`。固件读取 `0x92` 多圈角度和 `0x94` 单圈角度，位置控制使用 `0xA4` 多圈位置闭环，失能使用 `0x80`，运行恢复使用 `0x88`。`AUX1/AUX2` 不参与通信，保持悬空。当前肩部实机稳定参数为 `ANGLE_KP=40`、`ANGLE_KI=0`、`SPEED_KP=20`、`SPEED_KI=5`、`IQ_KP=0`、`IQ_KI=0`。
 
 ### 步进升降与腕部扩展
 
-PD42S1 的 TTL 光耦版按**共阳、低有效**接线：`COM → 3.3 V`，`PA0 → STEP`，`PA1 → DIR`，`PA4 → EN`，并将驱动器 `GND` 与 MCU 公共地相连。当前无外接限位，`PA5/PA6` 未启用。丝杆导程 `4 mm`、行程 `50 mm`、16 细分时，全行程为 `40000` 脉冲（`800 pulses/mm`）；自动范围为 `4000～40000` 脉冲，其中 `4000` 脉冲为距物理最低端 `5 mm` 的安全余量。固件采用起止 `1 kHz`、中段 `8 kHz`、`750 ms` 线性加减速。每次上电后必须在失能状态人工置于最高点并执行 `LIFT REFERENCE TOP`；端点互锁后，最高点只能执行 `LIFT GO BOTTOM`，安全最低点只能执行 `LIFT GO TOP`。任何 `STOP` / `DISABLE` 会清除该参考。
+PD42S1 的 TTL 光耦版按**共阳、低有效**接线：`COM → 3.3 V`，`PA0 → STEP`，`PA1 → DIR`，`PA4 → EN`，并将驱动器 `GND` 与 MCU 公共地相连。当前无外接限位，`PA5/PA6` 未启用。丝杆导程 `4 mm`、行程 `50 mm`、16 细分时，全行程为 `40000` 脉冲（`800 pulses/mm`）；自动范围为 `13600～40000` 脉冲，对应从最高点下降 `33 mm`，最低自动位置距物理最低端保留 `17 mm`。固件采用起止 `1 kHz`、中段 `8 kHz`、`750 ms` 线性加减速。每次上电后必须在失能状态人工置于最高点并执行 `LIFT REFERENCE TOP`；端点互锁后，最高点只能执行 `LIFT GO BOTTOM`，安全最低点只能执行 `LIFT GO TOP`。任何 `STOP` / `DISABLE` 会清除该参考。
 
 肘部 MS4005 V3 通过 `SN65HVD230` 接入：`PA12 → TXD/D`、`PA11 ← RXD/R`、收发器 `CANH/CANL → 电机 H/L`。CAN 信号需要公共地，并且整条总线只在两端保留两个 `120 Ω` 终端电阻。`PB10/PB11` 已从旧肘部 TTL 串口释放，当前专用于 MaixCAM2 视觉任务 UART。
 
@@ -209,9 +209,12 @@ tools\arm_debug.ps1 -Events -After 0
 | `ZERO PREPARE` | `DISABLED` | 保留兼容：打开 10 秒确认窗口，回复 `OK ZERO_PENDING`。 |
 | `ZERO CONFIRM` | `ZERO_PENDING` 且未超时 | 保留兼容：把当前姿态应用为临时标定，回复 `OK CALIBRATION_TEMPORARY`；不再向电机发送置零/清圈命令。 |
 | `PID GET/SET/SAVE ...` | 任意 | 保留旧语法兼容性，当前统一返回 `ERR PID_UNSUPPORTED`。 |
+| `MOTOR DIAG SHOULDER PID\|ACCEL\|STATUS` | 维护调试 | 分别读取肩部 RMD PID、加速度或运动状态。 |
+| `MOTOR TUNE SHOULDER <ANGLE_KP> <ANGLE_KI> <SPEED_KP> <SPEED_KI> <IQ_KP> <IQ_KI>` | 维护调试 | 使用 `0x31` 仅写入 RMD RAM，断电后恢复电机原值。 |
+| `MOTOR TUNE SAVE SHOULDER <ANGLE_KP> <ANGLE_KI> <SPEED_KP> <SPEED_KI> <IQ_KP> <IQ_KI> CONFIRM` | 明确确认参数正确 | 使用 `0x32` 写入 RMD ROM；当前实机值为 `40 0 20 5 0 0`。写入后应再次读取 PID 核对。 |
 | `LIFT REFERENCE TOP` | 升降静止 | 将人工放置的最高点记为 `40000` 脉冲，回复 `OK LIFT_REFERENCE_TOP`。 |
 | `LIFT GO TOP` | 已确认最高点参考，且处于安全最低点 | 以梯形加减速升至 `40000` 脉冲，回复 `OK LIFT_MOVING TARGET=TOP`。 |
-| `LIFT GO BOTTOM` | 已确认最高点参考，且处于最高点 | 以梯形加减速降至 `4000` 脉冲（距物理最低端 `5 mm`），回复 `OK LIFT_MOVING TARGET=BOTTOM`。 |
+| `LIFT GO BOTTOM` | 已确认最高点参考，且处于最高点 | 以梯形加减速降至 `13600` 脉冲（下降 `33 mm`，距物理最低端 `17 mm`），回复 `OK LIFT_MOVING TARGET=BOTTOM`。 |
 | `LIFT STOP` | 任意 | 立即停止脉冲并失能，同时清除人工最高点参考。 |
 | `LIFT STATUS` | 任意 | 查询运动、`REFERENCE`、端点标志、当前位置、目标脉冲、实时脉冲频率与限位状态。 |
 | `LIFT UP` / `LIFT DOWN` | 调试用途 | 已建立无机械限位的人工参考后会返回 `ERR LIFT_AUTO_TARGET_REQUIRED`，不得绕过两档端点互锁。 |
@@ -237,7 +240,7 @@ tools\arm_debug.ps1 -Events -After 0
 | `OK REACHED` | 两关节均进入 `±1°` 容差。 |
 | `WARN SETTLED_WITH_ERROR` | 两关节均在 `±3°` 内持续稳定，但未达到 `±1°`；页面应以实时状态为准。 |
 | `OK CALIBRATION_TEMPORARY` / `OK CALIBRATION_SAVED` | 临时标定已应用 / 临时偏置已写入 STM32 Flash。 |
-| `LIFT STATUS MOTION=<UP\|DOWN\|STOPPED> ACTIVE=<0\|1> REFERENCE=<TOP\|NONE> ENDPOINT=<TOP\|BOTTOM\|UNKNOWN> POSITION_STEPS=<N> TARGET_STEPS=<N> RATE_HZ=<N> LOWER_LIMIT=<0\|1> UPPER_LIMIT=<0\|1> HEIGHT_MM=<N\|NA>` | 升降状态。自动模式仅在 `TOP` 与安全最低点 `BOTTOM=4000` 脉冲之间切换；`UNKNOWN` 表示未参考或正在运行。 |
+| `LIFT STATUS MOTION=<UP\|DOWN\|STOPPED> ACTIVE=<0\|1> REFERENCE=<TOP\|NONE> ENDPOINT=<TOP\|BOTTOM\|UNKNOWN> POSITION_STEPS=<N> TARGET_STEPS=<N> RATE_HZ=<N> LOWER_LIMIT=<0\|1> UPPER_LIMIT=<0\|1> HEIGHT_MM=<N\|NA>` | 升降状态。自动模式仅在 `TOP` 与安全最低点 `BOTTOM=13600` 脉冲之间切换；`UNKNOWN` 表示未参考或正在运行。 |
 | `MAGNET STATUS ACTIVE=<0\|1>` | 电磁铁状态；`1` 为 `PB5` 高电平吸附，`0` 为低电平释放。 |
 | `WRIST STATUS ANGLE=<...> PULSE_US=<N> HOLDING=1` | 腕部舵机当前命令角度、PWM 脉宽和持续保持标志。 |
 

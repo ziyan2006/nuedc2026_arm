@@ -7,7 +7,7 @@
 #include <string.h>
 
 #define COMMAND_BUFFER_SIZE 96u
-#define COMMAND_MAX_TOKENS 6u
+#define COMMAND_MAX_TOKENS 11u
 
 static size_t tokenize(char *buffer, char **tokens, size_t token_capacity)
 {
@@ -140,6 +140,7 @@ bool command_parse(const char *line, arm_command_t *command)
     command->joint = ARM_COMMAND_JOINT_SHOULDER;
     command->pid_field = ARM_COMMAND_PID_SPEED_KP;
     command->pid_value = 0u;
+    memset(command->motor_pid_values, 0, sizeof(command->motor_pid_values));
     command->lift_height_mm = 0.0f;
     command->wrist_angle_deg = 0.0f;
     command->paper_corner = ARM_COMMAND_PAPER_CORNER_LB;
@@ -192,6 +193,48 @@ bool command_parse(const char *line, arm_command_t *command)
              parse_joint(tokens[2], &command->joint) &&
              strcmp(tokens[3], "CONFIRM") == 0) {
         command->type = ARM_COMMAND_PID_SAVE;
+    }
+    else if (token_count == 4u && strcmp(tokens[0], "MOTOR") == 0 &&
+             strcmp(tokens[1], "DIAG") == 0 &&
+             strcmp(tokens[2], "SHOULDER") == 0 &&
+             strcmp(tokens[3], "PID") == 0) {
+        command->type = ARM_COMMAND_MOTOR_DIAG_SHOULDER_PID;
+    }
+    else if (token_count == 4u && strcmp(tokens[0], "MOTOR") == 0 &&
+             strcmp(tokens[1], "DIAG") == 0 &&
+             strcmp(tokens[2], "SHOULDER") == 0 &&
+             strcmp(tokens[3], "ACCEL") == 0) {
+        command->type = ARM_COMMAND_MOTOR_DIAG_SHOULDER_ACCEL;
+    }
+    else if (token_count == 4u && strcmp(tokens[0], "MOTOR") == 0 &&
+             strcmp(tokens[1], "DIAG") == 0 &&
+             strcmp(tokens[2], "SHOULDER") == 0 &&
+             strcmp(tokens[3], "STATUS") == 0) {
+        command->type = ARM_COMMAND_MOTOR_DIAG_SHOULDER_STATUS;
+    }
+    else if (token_count == 9u && strcmp(tokens[0], "MOTOR") == 0 &&
+             strcmp(tokens[1], "TUNE") == 0 &&
+             strcmp(tokens[2], "SHOULDER") == 0 &&
+             parse_uint8(tokens[3], &command->motor_pid_values[0]) &&
+             parse_uint8(tokens[4], &command->motor_pid_values[1]) &&
+             parse_uint8(tokens[5], &command->motor_pid_values[2]) &&
+             parse_uint8(tokens[6], &command->motor_pid_values[3]) &&
+             parse_uint8(tokens[7], &command->motor_pid_values[4]) &&
+             parse_uint8(tokens[8], &command->motor_pid_values[5])) {
+        command->type = ARM_COMMAND_MOTOR_TUNE_SHOULDER_RAM;
+    }
+    else if (token_count == 11u && strcmp(tokens[0], "MOTOR") == 0 &&
+             strcmp(tokens[1], "TUNE") == 0 &&
+             strcmp(tokens[2], "SAVE") == 0 &&
+             strcmp(tokens[3], "SHOULDER") == 0 &&
+             parse_uint8(tokens[4], &command->motor_pid_values[0]) &&
+             parse_uint8(tokens[5], &command->motor_pid_values[1]) &&
+             parse_uint8(tokens[6], &command->motor_pid_values[2]) &&
+             parse_uint8(tokens[7], &command->motor_pid_values[3]) &&
+             parse_uint8(tokens[8], &command->motor_pid_values[4]) &&
+             parse_uint8(tokens[9], &command->motor_pid_values[5]) &&
+             strcmp(tokens[10], "CONFIRM") == 0) {
+        command->type = ARM_COMMAND_MOTOR_TUNE_SHOULDER_ROM;
     }
     else if (token_count == 2u && strcmp(tokens[0], "LIFT") == 0 &&
              strcmp(tokens[1], "UP") == 0) {

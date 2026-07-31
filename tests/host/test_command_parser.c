@@ -50,6 +50,27 @@ int main(void)
     ASSERT_TRUE(command_parse("PID SAVE SHOULDER CONFIRM", &command));
     ASSERT_EQ_INT(ARM_COMMAND_PID_SAVE, command.type);
     ASSERT_EQ_INT(ARM_COMMAND_JOINT_SHOULDER, command.joint);
+    ASSERT_TRUE(command_parse("MOTOR DIAG SHOULDER PID", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_MOTOR_DIAG_SHOULDER_PID, command.type);
+    ASSERT_TRUE(command_parse("motor diag shoulder accel", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_MOTOR_DIAG_SHOULDER_ACCEL, command.type);
+    ASSERT_TRUE(command_parse("MOTOR DIAG SHOULDER STATUS", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_MOTOR_DIAG_SHOULDER_STATUS, command.type);
+    ASSERT_TRUE(command_parse("MOTOR TUNE SHOULDER 100 0 40 20 0 0", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_MOTOR_TUNE_SHOULDER_RAM, command.type);
+    ASSERT_EQ_INT(100, command.motor_pid_values[0]);
+    ASSERT_EQ_INT(0, command.motor_pid_values[1]);
+    ASSERT_EQ_INT(40, command.motor_pid_values[2]);
+    ASSERT_EQ_INT(20, command.motor_pid_values[3]);
+    ASSERT_TRUE(command_parse(
+        "MOTOR TUNE SAVE SHOULDER 40 0 20 5 0 0 CONFIRM", &command));
+    ASSERT_EQ_INT(ARM_COMMAND_MOTOR_TUNE_SHOULDER_ROM, command.type);
+    ASSERT_EQ_INT(40, command.motor_pid_values[0]);
+    ASSERT_EQ_INT(0, command.motor_pid_values[1]);
+    ASSERT_EQ_INT(20, command.motor_pid_values[2]);
+    ASSERT_EQ_INT(5, command.motor_pid_values[3]);
+    ASSERT_EQ_INT(0, command.motor_pid_values[4]);
+    ASSERT_EQ_INT(0, command.motor_pid_values[5]);
     ASSERT_TRUE(command_parse("LIFT UP", &command));
     ASSERT_EQ_INT(ARM_COMMAND_LIFT_UP, command.type);
     ASSERT_TRUE(command_parse("lift down", &command));
@@ -105,6 +126,11 @@ int main(void)
     ASSERT_TRUE(!command_parse("PID SET SHOULDER SPEED KD 1", &command));
     ASSERT_TRUE(!command_parse("PID SAVE SHOULDER", &command));
     ASSERT_TRUE(!command_parse("PID GET WRIST", &command));
+    ASSERT_TRUE(!command_parse("MOTOR DIAG ELBOW PID", &command));
+    ASSERT_TRUE(!command_parse("MOTOR DIAG SHOULDER UNKNOWN", &command));
+    ASSERT_TRUE(!command_parse("MOTOR TUNE SHOULDER 100 0 40 20 0 256", &command));
+    ASSERT_TRUE(!command_parse(
+        "MOTOR TUNE SAVE SHOULDER 40 0 20 5 0 0", &command));
     ASSERT_TRUE(!command_parse("LIFT", &command));
     ASSERT_TRUE(!command_parse("LIFT REFERENCE BOTTOM", &command));
     ASSERT_TRUE(!command_parse("LIFT GO MIDDLE", &command));

@@ -54,10 +54,10 @@
 
 - [ ] 升降机构位于安全空间，且 PD42S1 处于脉冲模式、16 细分、EN 低电平使能。
 - [ ] 上电后保持驱动失能，人工将滑台放到最高点；发送 `LIFT REFERENCE TOP`，确认 `REFERENCE=TOP`、`ENDPOINT=TOP`、`POSITION_STEPS=40000`。
-- [ ] 发送 `LIFT GO BOTTOM`，确认状态从 `MOTION=DOWN` 变为 `STOPPED`，且最终 `ENDPOINT=BOTTOM`、`POSITION_STEPS=4000`（距物理最低端预留 `5 mm`）。
+- [ ] 发送 `LIFT GO BOTTOM`，确认状态从 `MOTION=DOWN` 变为 `STOPPED`，且最终 `ENDPOINT=BOTTOM`、`POSITION_STEPS=13600`（从最高点下降 `33 mm`，距物理最低端预留 `17 mm`）。
 - [ ] 发送 `LIFT GO TOP`，确认最终 `ENDPOINT=TOP`、`POSITION_STEPS=40000`；运行中 `RATE_HZ` 应从约 `1000` 加速至 `8000` 后再减速。
 - [ ] 运行中发送 `LIFT STOP`，确认立即失能且 `REFERENCE=NONE`；再次自动运动必须返回 `ERR LIFT_REFERENCE_REQUIRED`。
-- [ ] 无机械限位时，不将 `4000` / `40000` 视为真实防撞保护；`4000` 仅为最低端 `5 mm` 的软件余量。重启、手动移动、异常或停止后都必须重新人工置顶确认。
+- [ ] 无机械限位时，不将 `13600` / `40000` 视为真实防撞保护；`13600` 仅为最低端 `17 mm` 的软件余量。重启、手动移动、异常或停止后都必须重新人工置顶确认。
 
 ## 7. 腕部舵机首次验证
 

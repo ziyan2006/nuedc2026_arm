@@ -489,6 +489,29 @@ static bool rmds_motor_request_angle(void *context)
                                              frame, sizeof(frame)));
 }
 
+static bool rmds_motor_request_diagnostic(rmds_motor_context_t *motor,
+                                          rmds_command_t command)
+{
+    uint8_t frame[8];
+
+    return motor != NULL && send_rmds_frame(
+        motor, frame,
+        rmds_build_simple(motor->motor_id, command, frame, sizeof(frame)));
+}
+
+static bool rmds_motor_set_pid(rmds_motor_context_t *motor,
+                               rmds_command_t command,
+                               const uint8_t *values)
+{
+    uint8_t frame[RMDS_MAX_FRAME_LENGTH];
+
+    return motor != NULL && values != NULL && send_rmds_frame(
+        motor, frame,
+        rmds_build_pid_write(motor->motor_id, command,
+                             values[0], values[1], values[2], values[3],
+                             values[4], values[5], frame, sizeof(frame)));
+}
+
 static bool rmds_motor_set_zero(void *context)
 {
     (void)context;
@@ -1175,6 +1198,51 @@ static void handle_command(const arm_command_t *command, uint32_t now_ms)
     case ARM_COMMAND_PID_SAVE:
         bsp_pc_write("ERR PID_UNSUPPORTED\r\n");
         break;
+    case ARM_COMMAND_MOTOR_DIAG_SHOULDER_PID:
+        if (rmds_motor_request_diagnostic(&shoulder_motor,
+                                          RMDS_COMMAND_READ_PID)) {
+            bsp_pc_write("OK RMD_DIAG_REQUEST PID\r\n");
+        }
+        else {
+            bsp_pc_write("ERR RMD_DIAG_IO\r\n");
+        }
+        break;
+    case ARM_COMMAND_MOTOR_DIAG_SHOULDER_ACCEL:
+        if (rmds_motor_request_diagnostic(&shoulder_motor,
+                                          RMDS_COMMAND_READ_ACCELERATION)) {
+            bsp_pc_write("OK RMD_DIAG_REQUEST ACCEL\r\n");
+        }
+        else {
+            bsp_pc_write("ERR RMD_DIAG_IO\r\n");
+        }
+        break;
+    case ARM_COMMAND_MOTOR_DIAG_SHOULDER_STATUS:
+        if (rmds_motor_request_diagnostic(&shoulder_motor,
+                                          RMDS_COMMAND_READ_STATUS_2)) {
+            bsp_pc_write("OK RMD_DIAG_REQUEST STATUS\r\n");
+        }
+        else {
+            bsp_pc_write("ERR RMD_DIAG_IO\r\n");
+        }
+        break;
+    case ARM_COMMAND_MOTOR_TUNE_SHOULDER_RAM:
+        if (rmds_motor_set_pid(&shoulder_motor, RMDS_COMMAND_WRITE_PID_RAM,
+                               command->motor_pid_values)) {
+            bsp_pc_write("OK RMD_PID_RAM_SENT\r\n");
+        }
+        else {
+            bsp_pc_write("ERR RMD_PID_IO\r\n");
+        }
+        break;
+    case ARM_COMMAND_MOTOR_TUNE_SHOULDER_ROM:
+        if (rmds_motor_set_pid(&shoulder_motor, RMDS_COMMAND_WRITE_PID_ROM,
+                               command->motor_pid_values)) {
+            bsp_pc_write("OK RMD_PID_ROM_SENT\r\n");
+        }
+        else {
+            bsp_pc_write("ERR RMD_PID_IO\r\n");
+        }
+        break;
     case ARM_COMMAND_LIFT_UP:
     {
         if (!lift_controller.limits_enabled && lift_controller.reference_valid) {
@@ -1414,6 +1482,18 @@ static void handle_rmds_motor_frames(rmds_motor_context_t *motor,
     int8_t temperature_c;
     uint16_t bus_voltage_decivolts;
     uint8_t error_state;
+    uint8_t angle_kp;
+    uint8_t angle_ki;
+    uint8_t speed_kp;
+    uint8_t speed_ki;
+    uint8_t iq_kp;
+    uint8_t iq_ki;
+    int32_t acceleration_dps2;
+    int8_t motion_temperature_c;
+    int16_t output_power;
+    int16_t speed_dps;
+    uint16_t encoder;
+    char response[RESPONSE_MAX];
 
     while (bsp_motor_take_frame(motor->bus, frame, sizeof(frame), &length)) {
         if (rmds_parse_multi_turn_angle(frame, length, motor->motor_id,
@@ -1449,6 +1529,43 @@ static void handle_rmds_motor_frames(rmds_motor_context_t *motor,
             motor->temperature_c = temperature_c;
             motor->bus_voltage_decivolts = bus_voltage_decivolts;
             motor->error_state = error_state;
+        }
+        else if (rmds_parse_pid(frame, length, motor->motor_id,
+                                &angle_kp, &angle_ki, &speed_kp, &speed_ki,
+                                &iq_kp, &iq_ki)) {
+            (void)snprintf(response, sizeof(response),
+                           "RMD PID ANGLE_KP=%u ANGLE_KI=%u SPEED_KP=%u "
+                           "SPEED_KI=%u IQ_KP=%u IQ_KI=%u\r\n",
+                           (unsigned int)angle_kp, (unsigned int)angle_ki,
+                           (unsigned int)speed_kp, (unsigned int)speed_ki,
+                           (unsigned int)iq_kp, (unsigned int)iq_ki);
+            bsp_pc_write(response);
+        }
+        else if (rmds_parse_acceleration(frame, length, motor->motor_id,
+                                         &acceleration_dps2)) {
+            (void)snprintf(response, sizeof(response),
+                           "RMD ACCEL DPS2=%ld\r\n",
+                           (long)acceleration_dps2);
+            bsp_pc_write(response);
+        }
+        else if (rmds_parse_motion_status(
+                     frame, length, motor->motor_id,
+                     RMDS_COMMAND_READ_STATUS_2, &motion_temperature_c,
+                     &output_power, &speed_dps, &encoder) ||
+                 rmds_parse_motion_status(
+                     frame, length, motor->motor_id,
+                     RMDS_COMMAND_SINGLE_TURN_POSITION, &motion_temperature_c,
+                     &output_power, &speed_dps, &encoder)) {
+            const char *source = frame[1] == (uint8_t)RMDS_COMMAND_READ_STATUS_2
+                ? "9C" : "A6";
+
+            (void)snprintf(response, sizeof(response),
+                           "RMD MOTION SOURCE=%s TEMP=%d POWER=%d "
+                           "SPEED_DPS=%d ENCODER=%u\r\n",
+                           source, (int)motion_temperature_c,
+                           (int)output_power, (int)speed_dps,
+                           (unsigned int)encoder);
+            bsp_pc_write(response);
         }
     }
 }
