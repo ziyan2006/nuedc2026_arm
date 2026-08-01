@@ -268,6 +268,13 @@ static bool rmds_motor_enable(void *context)
     }
     motor->feedback_request_count = 0u;
     if (!send_rmds_frame(
+            motor, run_frame,
+            rmds_build_simple(motor->motor_id, RMDS_COMMAND_MOTOR_RUN,
+                              run_frame, sizeof(run_frame)))) {
+        return false;
+    }
+    wait_ms(ARM_RS485_RESPONSE_GUARD_MS);
+    if (!send_rmds_frame(
             motor, hold_frame,
             rmds_build_single_turn_position(
                 motor->motor_id, hold_centideg, motor->max_speed_centidegps,
@@ -275,11 +282,7 @@ static bool rmds_motor_enable(void *context)
                 sizeof(hold_frame)))) {
         return false;
     }
-    wait_ms(ARM_RS485_RESPONSE_GUARD_MS);
-    return send_rmds_frame(
-        motor, run_frame,
-        rmds_build_simple(motor->motor_id, RMDS_COMMAND_MOTOR_RUN,
-                          run_frame, sizeof(run_frame)));
+    return true;
 }
 
 static bool rmds_motor_disable(void *context)
